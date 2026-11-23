@@ -57,3 +57,19 @@ def fetch_nav(client, code, *, before_request=None):
     cash = _dividends(query("分红送配详情"))
     splits = query("拆分详情")
     return unit, accum, cash, set() if splits.empty else set(_dates(splits, "拆分折算日"))
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    import akshare
+
+    akshare.set_timeout((10, 30))
+    try:
+        unit, accum, cash, splits = fetch_nav(akshare, sys.argv[1])
+        print(json.dumps({"unit": [(str(day), value) for day, value in unit.items()],
+                          "accum": [(str(day), value) for day, value in accum.items()],
+                          "cash": [(str(day), value) for day, value in cash.items()],
+                          "splits": sorted(map(str, splits))}))
+    except Exception as exc:
+        raise SystemExit(str(exc)) from None

@@ -109,6 +109,7 @@ def main():
                                      start=args.start_date, end=args.end_date, gap_pp=args.gap_pp,
                                      move_pct=args.move_pct, split_events=args.split_events)
             print(f"有历史净值 {funds} 只, 筛查命中 {len(frame)} 条, 涉及 {frame.ts_code.nunique()} 只")
+            print(f"已排除原值一致的核对通过记录 {frame.attrs.get('verified_excluded', 0)} 条")
             print("命中原因", frame.reason.value_counts().to_dict())
             failed = False
         output.parent.mkdir(parents=True, exist_ok=True)

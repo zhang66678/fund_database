@@ -2,9 +2,12 @@
 
 from itertools import batched
 from math import isfinite
+from pathlib import Path
 
 import duckdb
 import pandas as pd
+
+from etl.nav_review_history import exclude_verified
 
 
 def _read_split_events(path):
@@ -54,7 +57,8 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
                 QUALIFY row_number() OVER (PARTITION BY ts_code, nav_date ORDER BY ann_date DESC) = 1
             ), previous AS (
                 SELECT *, lag(nav_date) OVER w AS prev_date, lag(unit_nav) OVER w AS prev_unit_nav,
-                    lag(accum_nav) OVER w AS prev_accum_nav, lag(adj_nav) OVER w AS prev_adj_nav
+                    lag(accum_nav) OVER w AS prev_accum_nav, lag(adj_nav) OVER w AS prev_adj_nav,
+                    lag(ann_date) OVER w AS prev_ann_date
                 FROM latest WINDOW w AS (PARTITION BY ts_code ORDER BY nav_date)
             ), moves AS (
                 SELECT *, nav_date - prev_date AS gap_days,
@@ -100,7 +104,7 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
                     END AS event_gap_pp
                 FROM with_events
             )
-            SELECT ts_code, nav_date, ann_date, prev_date, gap_days, reason,
+            SELECT ts_code, nav_date, ann_date, prev_date, prev_ann_date, gap_days, reason,
                 CAST(unit_nav AS VARCHAR) AS unit_nav, CAST(prev_unit_nav AS VARCHAR) AS prev_unit_nav,
                 CAST(accum_nav AS VARCHAR) AS accum_nav, CAST(prev_accum_nav AS VARCHAR) AS prev_accum_nav,
                 CAST(adj_nav AS VARCHAR) AS adj_nav, CAST(prev_adj_nav AS VARCHAR) AS prev_adj_nav,
@@ -117,6 +121,7 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
             db.execute(query, {**params, "first": batch[0], "last": batch[-1]}).fetchdf()
             for batch in batches
         ], ignore_index=True)
+    frame, excluded = exclude_verified(frame, Path(database).parent / "nav_audit/reviews")
     frame["same_date_large_gaps"] = frame.reason.eq("large_return_gap").groupby(frame.nav_date).transform("sum")
     frame["abs_gap"] = frame.return_gap_pp.abs()
     frame = frame.sort_values(["same_date_large_gaps", "abs_gap", "ts_code", "nav_date"],
@@ -127,4 +132,6 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
         missing = funds.loc[~funds.has_nav, fields].assign(reason="no_nav_history")
         if not missing.empty:
             frame = pd.concat([frame, missing], ignore_index=True)
-    return frame.reindex(columns=fields + [c for c in frame if c not in fields]), int(funds.has_nav.sum())
+    result = frame.reindex(columns=fields + [c for c in frame if c not in fields])
+    result.attrs["verified_excluded"] = excluded
+    return result, int(funds.has_nav.sum())

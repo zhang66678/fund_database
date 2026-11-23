@@ -67,6 +67,7 @@ iFinD 抽样核对使用独立的 `data/ifind_nav.duckdb`, 仅保存净值, 不�
 
 - 单基金快照导入：四张表同一事务，失败全部回滚。
 - 日常更新：`basic + nav` 同批提交；`dividend`、`manager`、`asset` 各自提交。
+- 净值写入前检查开市日缺失和复权收益偏离, 异常通过 AKShare 核验后补齐或修正. AKShare 补充行以净值日期作为 `ann_date` 存储键, 更新摘要中的 `nav_audit.filled_dates` 记录来源日期.
 - 不删除历史记录。
 - 名单同步仅批量 UPSERT `fund_basic`, 新基金自动纳入后续更新范围; 名单外基金及其他表保持原样. 命令及无效记录处理见 [日常同步入库](../docs/etl.md#日常同步入库).
 

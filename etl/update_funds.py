@@ -1,4 +1,4 @@
-"""读取数据库基金清单逐只更新, 不依赖固定代码"""
+"""读取数据库基金清单逐只更新"""
 
 import logging
 from collections.abc import Sequence
@@ -12,6 +12,7 @@ from database.connection import DATABASE_PATH, connect
 from database.schema import initialize
 from database.writer import calendar_last_date, update_targets, write_batch
 from etl.import_snapshot import normalize
+from etl.nav_update_audit import audit_update
 from etl.update_fund_data import fetch_fund_update, save_fund_update
 from etl.update_scope import NAV_STATES, REFRESH_DAYS, fetch_updates
 
@@ -113,8 +114,15 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
         def prepare(target):
             return fetch(target, asset_dates.get(target[0]))
 
+        calendar_context = {"rows": dict(connection.execute("SELECT cal_date,is_open FROM trade_calendar WHERE exchange='SSE'").fetchall())}
+
         def save_results(results):
             for index, prepared in enumerate(results, start=1):
+                try:
+                    prepared = audit_update(connection, prepared, end=end, source=source, calendar_context=calendar_context)
+                except Exception as exc:
+                    prepared[1].pop("fund_nav", None)
+                    prepared[0].update(status="partial", nav_audit={"error": str(exc)[:250]})
                 record = save_fund_update(connection, prepared)
                 summary["funds"].append(record)
                 if record["status"] in ("failed", "partial"):

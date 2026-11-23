@@ -15,6 +15,12 @@ from etl.update_funds import update_funds
 from api.tushare_client import FetchError
 
 
+@pytest.fixture(autouse=True)
+def isolate_nav_audit(monkeypatch):
+    # 本文件验证原有更新流程, 写入前审核由 test_nav_update_audit 覆盖.
+    monkeypatch.setattr("etl.update_funds.audit_update", lambda connection, prepared, **kwargs: prepared)
+
+
 @pytest.mark.parametrize("workers", [1, 3])
 def test_database_driven_update_continues_after_failure(tmp_path, workers):
     path = tmp_path / "update.duckdb"

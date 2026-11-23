@@ -1,4 +1,5 @@
 from datetime import date
+import os
 
 from database.connection import connect
 from database.schema import initialize
@@ -41,3 +42,43 @@ def test_audit_excludes_only_changes_explained_by_verified_events(tmp_path):
     splits.write_text("ts_code,event_date,split_ratio\n000006,2026-06-02,2\n000007.OF,2026-06-02,2\n", encoding="utf-8")
     reviewed, _ = audit_nav(database, start=current, end=current, split_events=splits)
     assert set(reviewed.ts_code) == set(local.ts_code) - {"000006.OF"}
+
+
+def test_verified_rows_are_excluded_until_values_or_versions_change(tmp_path):
+    database = tmp_path / "audit.duckdb"
+    code = "000001.OF"
+    previous, current = date(2026, 6, 1), date(2026, 6, 2)
+    with connect(database) as db:
+        initialize(db)
+        db.execute("INSERT INTO fund_basic(ts_code) VALUES (?)", [code])
+        db.executemany("""INSERT INTO fund_nav(ts_code,ann_date,nav_date,unit_nav,accum_nav,adj_nav)
+                          VALUES (?, ?, ?, ?, ?, ?)""",
+                       [(code,previous,previous,1,1,1),(code,current,current,0.7,1,1)])
+    original, _ = audit_nav(database)
+    assert len(original) == 1
+    folder = tmp_path / "nav_audit/reviews"
+    folder.mkdir(parents=True)
+    report = original.assign(review_status="consistent_with_akshare")
+    report.to_csv(folder / "first.csv", index=False)
+    excluded, _ = audit_nav(database)
+    assert excluded.empty and excluded.attrs["verified_excluded"] == 1
+
+    failed = report.assign(review_status="akshare_failed")
+    failed.to_csv(folder / "retry.csv", index=False)
+    assert audit_nav(database)[0].empty
+    with connect(database) as db:
+        db.execute("UPDATE fund_nav SET adj_nav=1.1 WHERE ts_code=? AND nav_date=?", [code,current])
+    assert len(audit_nav(database)[0]) == 1
+    with connect(database) as db:
+        db.execute("UPDATE fund_nav SET adj_nav=1 WHERE ts_code=? AND nav_date=?", [code,current])
+        db.execute("UPDATE fund_nav SET ann_date='2026-06-03' WHERE ts_code=? AND nav_date=?", [code,previous])
+    assert len(audit_nav(database)[0]) == 1
+    with connect(database) as db:
+        db.execute("UPDATE fund_nav SET ann_date=? WHERE ts_code=? AND nav_date=?", [previous,code,previous])
+    assert audit_nav(database)[0].empty
+
+    report.assign(review_status="dividend_data_conflict").to_csv(folder / "conflict.csv", index=False)
+    # 明确设置先后次序, 避免文件系统时间戳精度影响最新结论的判定.
+    for index, name in enumerate(("first.csv", "retry.csv", "conflict.csv")):
+        os.utime(folder / name, ns=((index + 1) * 1_000_000_000, (index + 1) * 1_000_000_000))
+    assert len(audit_nav(database)[0]) == 1
