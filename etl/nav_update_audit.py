@@ -2,14 +2,15 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 import importlib.util
 import json
 import logging
 import subprocess
+import sys
 
 import pandas as pd
 
-from api.akshare_nav import fetch_nav
 from database.connection import ROOT
 from database.schema import TABLES
 from database.writer import write_batch
@@ -21,17 +22,16 @@ GAP_TOLERANCE = Decimal("0.02")
 PRECISION = Decimal("0.0000000001")
 
 
-def fetch_reference(code):
-    if importlib.util.find_spec("akshare") is not None:
-        import akshare
-
-        akshare.set_timeout((10, 30))
-        return fetch_nav(akshare, code)
-    python = ROOT.parent / "akshare/.venv/Scripts/python.exe"
+def fetch_reference(code, day):
+    python = (Path(sys.executable) if importlib.util.find_spec("akshare") is not None
+              else ROOT.parent / "akshare/.venv/Scripts/python.exe")
     if not python.is_file():
         raise ValueError("请安装 AKShare 或保留相邻 akshare 项目的虚拟环境")
-    result = subprocess.run([str(python), "-X", "utf8", "-m", "api.akshare_nav", code], cwd=ROOT,
-                            capture_output=True, encoding="utf-8", timeout=180)
+    try:
+        result = subprocess.run([str(python), "-X", "utf8", "-m", "api.akshare_nav", code, str(day)], cwd=ROOT,
+                                capture_output=True, encoding="utf-8", timeout=180)
+    except subprocess.TimeoutExpired:
+        raise ValueError("AKShare 单只基金复核超过 180 秒") from None
     if result.returncode:
         error = result.stderr.strip().splitlines()
         raise ValueError("AKShare 请求失败: " + (error[-1][:200] if error else str(result.returncode)))
@@ -42,6 +42,15 @@ def fetch_reference(code):
     return series("unit"), series("accum"), {date.fromisoformat(d): v for d, v in data["cash"]}, set(map(date.fromisoformat, data["splits"]))
 
 
+def review_reference(code, day):
+    """后台线程只获取复核数据, 不使用数据库连接."""
+    logging.info("AKShare 净值复核 %s: %s", code, day)
+    try:
+        return fetch_reference(code, day), None
+    except Exception as exc:
+        return None, str(exc)[:250] or type(exc).__name__
+
+
 def _interval(previous, current):
     return {"prev_date": str(previous["nav_date"]), "nav_date": str(current["nav_date"]),
             "unit_nav": str(current["unit_nav"] or ""), "prev_unit_nav": str(previous["unit_nav"] or ""),
@@ -50,9 +59,8 @@ def _interval(previous, current):
                 if current["adj_nav"] and previous["adj_nav"] and min(current["adj_nav"], previous["adj_nav"]) > 0 else ""}
 
 
-def _calendar(connection, source, start, cutoff, context):
+def _calendar(connection, source, start, cutoff, context, required):
     rows = context["rows"]
-    required = set(pd.date_range(start, cutoff).date) if start <= cutoff else set()
     if not required - rows.keys() or context.get("error"):
         return rows
     try:
@@ -73,10 +81,35 @@ def _calendar(connection, source, start, cutoff, context):
     return rows
 
 
+def _local_reference(connection, code, rows, details):
+    dividend = details.get("fund_dividend")
+    if dividend is None:
+        dividend = connection.execute("SELECT ex_date, net_ex_date, div_cash, div_proc FROM fund_dividend WHERE ts_code=?", [code]).fetchdf()
+    cash = {}
+    for item in dividend.to_dict("records"):
+        if item.get("div_proc") not in ("实施", "implemented") or not item.get("div_cash") or item["div_cash"] <= 0:
+            continue
+        day = item.get("net_ex_date")
+        if pd.isna(day):
+            day = item.get("ex_date")
+        if pd.isna(day):
+            continue
+        day = pd.Timestamp(day).date()
+        amount = float(item["div_cash"])
+        if day in cash and cash[day] != amount:
+            cash[day] = float("nan")
+        else:
+            cash[day] = amount
+    local_unit = pd.Series({d: float(r["unit_nav"]) for d,r in rows.items() if r["unit_nav"] and r["unit_nav"]>0}).sort_index()
+    local_accum = pd.Series({d: float(r["accum_nav"]) for d,r in rows.items() if r["accum_nav"] and r["accum_nav"]>0}).sort_index()
+    return local_unit, local_accum, cash, set()
+
+
 def audit_update(connection, prepared, *, end, source, calendar_context):
+    """本地审核在主线程执行, 需要 AKShare 时交出请求并等待结果后续审."""
     record, frames, details = prepared
     if "fund_nav" not in frames:
-        return prepared
+        return
     incoming = frames["fund_nav"].copy()
     code = record["code"]
     start = date.fromisoformat(record["start"])
@@ -98,36 +131,16 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     for row in incoming.sort_values("ann_date").to_dict("records"):
         if row["nav_date"] not in rows or row["ann_date"] >= rows[row["nav_date"]]["ann_date"]:
             rows[row["nav_date"]] = row
-    calendar = _calendar(connection, source, start, cutoff, calendar_context)
-    expected = {day for day, opened in calendar.items() if opened == 1 and start <= day <= cutoff}
+    required = set(pd.date_range(start, cutoff).date) if start <= cutoff else set()
+    calendar = _calendar(connection, source, start, cutoff, calendar_context, required)
+    expected = {day for day in required if calendar.get(day) == 1}
     missing = sorted(expected - rows.keys())
     summary = {"missing_open_dates": list(map(str, missing)), "corrected_dates": [], "filled_dates": [], "unresolved": []}
     record["nav_audit"] = summary
-    required = set(pd.date_range(start, cutoff).date) if start <= cutoff else set()
     if calendar_context.get("error") or required - calendar.keys():
         summary["calendar_error"] = calendar_context.get("error") or "交易日历未覆盖审核区间"
-    dividend = details.get("fund_dividend")
-    if dividend is None:
-        dividend = connection.execute("SELECT ex_date, net_ex_date, div_cash, div_proc FROM fund_dividend WHERE ts_code=?", [code]).fetchdf()
-    cash = {}
-    for item in dividend.to_dict("records"):
-        if item.get("div_proc") not in ("实施", "implemented") or not item.get("div_cash") or item["div_cash"] <= 0:
-            continue
-        day = item.get("net_ex_date")
-        if pd.isna(day):
-            day = item.get("ex_date")
-        if pd.isna(day):
-            continue
-        day = pd.Timestamp(day).date()
-        amount = float(item["div_cash"])
-        if day in cash and cash[day] != amount:
-            cash[day] = float("nan")
-        else:
-            cash[day] = amount
-    local_unit = pd.Series({d: float(r["unit_nav"]) for d,r in rows.items() if r["unit_nav"] and r["unit_nav"]>0}).sort_index()
-    local_accum = pd.Series({d: float(r["accum_nav"]) for d,r in rows.items() if r["accum_nav"] and r["accum_nav"]>0}).sort_index()
+    local_reference = None
     reference = None
-    fetch_error = None
     previous = None
     scale = Decimal(1)
     updates = {}
@@ -145,29 +158,29 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
                 gap = abs(adjusted / previous["adj_nav"] - current["unit_nav"] / previous["unit_nav"])
                 if gap >= GAP_TOLERANCE:
                     check = _interval(previous, {**current, "adj_nav": adjusted})
-                    bad = _check_interval(check, local_unit, local_accum, cash, set())["review_status"] != "consistent_with_akshare"
+                    if local_reference is None:
+                        local_reference = _local_reference(connection, code, rows, details)
+                    bad = _check_interval(check, *local_reference)["review_status"] != "consistent_with_akshare"
         if bad:
             try:
+                if current and (not current["unit_nav"] or current["unit_nav"] <= 0):
+                    raise ValueError("当日单位净值无效, 需要核对后再写入")
+                can_seed = previous is None and basic and day == basic[0]
+                if not can_seed and (not previous or not previous["adj_nav"] or previous["adj_nav"] <= 0):
+                    raise ValueError("缺少有效的前一笔复权净值")
                 if reference is None:
-                    if fetch_error:
-                        raise ValueError(fetch_error)
                     if basic and basic[3] and "货币" in basic[3]:
                         raise ValueError("货币基金异常需要单独核对")
-                    try:
-                        logging.info("AKShare 净值复核 %s: %s", code, day)
-                        reference = fetch_reference(code)
-                    except Exception as exc:
-                        fetch_error = str(exc)[:250]
-                        raise ValueError(fetch_error) from None
+                    reference, fetch_error = yield code, day
+                    if fetch_error:
+                        raise ValueError(fetch_error)
                 unit, accum, _, _ = reference
                 if day not in unit or day not in accum:
                     raise ValueError("AKShare 缺少当日单位或累计净值")
-                if current and (not current["unit_nav"] or current["unit_nav"] <= 0):
-                    raise ValueError("当日单位净值无效, 需要核对后再写入")
                 candidate = current or {"ts_code": code, "nav_date": day, "ann_date": day,
                                         "unit_nav": Decimal(str(unit[day])), "accum_nav": Decimal(str(accum[day])),
                                         "adj_nav": None, "accum_div": None}
-                if previous is None and basic and day == basic[0] and unit[day] == accum[day] == 1:
+                if can_seed and unit[day] == accum[day] == 1:
                     adjusted = Decimal(1)
                 else:
                     if not previous or not previous["adj_nav"] or previous["adj_nav"] <= 0:
@@ -210,4 +223,3 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
         logging.warning("净值审核未完成 %s: %s", code, summary["unresolved"] or summary.get("calendar_error"))
     elif summary["filled_dates"] and record["status"] == "empty_nav":
         record["status"] = "ok"
-    return prepared

@@ -18,7 +18,7 @@ from api.tushare_client import FetchError
 @pytest.fixture(autouse=True)
 def isolate_nav_audit(monkeypatch):
     # 本文件验证原有更新流程, 写入前审核由 test_nav_update_audit 覆盖.
-    monkeypatch.setattr("etl.update_funds.audit_update", lambda connection, prepared, **kwargs: prepared)
+    monkeypatch.setattr("etl.update_funds.audit_update", lambda connection, prepared, **kwargs: iter(()))
 
 
 @pytest.mark.parametrize("workers", [1, 3])

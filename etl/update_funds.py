@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -12,19 +13,70 @@ from database.connection import DATABASE_PATH, connect
 from database.schema import initialize
 from database.writer import calendar_last_date, update_targets, write_batch
 from etl.import_snapshot import normalize
-from etl.nav_update_audit import audit_update
+from etl.nav_update_audit import audit_update, review_reference
 from etl.update_fund_data import fetch_fund_update, save_fund_update
 from etl.update_scope import NAV_STATES, REFRESH_DAYS, fetch_updates
 
 
 DATASETS = ("basic", "nav", "dividend", "manager", "asset", "calendar")
+MAX_AKSHARE_WORKERS = 4
+
+
+def _advance_audit(prepared, advance):
+    try:
+        return advance()
+    except StopIteration:
+        return None
+    except Exception as exc:
+        prepared[1].pop("fund_nav", None)
+        prepared[0].update(status="partial", nav_audit={"error": str(exc)[:250]})
+        return None
+
+
+def _save_results(connection, results, *, end, source, calendar_context, akshare_workers, total):
+    """后台取 AKShare 证据, 本地审核和写库仍在主线程."""
+    saved, pending = {}, {}
+
+    def save(index, prepared):
+        record = save_fund_update(connection, prepared)
+        saved[index] = record
+        logging.info("更新进度 %s/%s code=%s", len(saved), total, record["code"])
+
+    def save_ready(*, block=False):
+        done = wait(pending, return_when=FIRST_COMPLETED).done if block else [task for task in pending if task.done()]
+        for task in done:
+            index, prepared, audit = pending.pop(task)
+            _advance_audit(prepared, lambda: audit.send(task.result()))
+            save(index, prepared)
+
+    with ThreadPoolExecutor(max_workers=max(1, akshare_workers), thread_name_prefix="akshare-review") as pool:
+        for index, prepared in enumerate(results):
+            save_ready()
+            audit = audit_update(connection, prepared, end=end, source=source, calendar_context=calendar_context)
+            request = _advance_audit(prepared, lambda: next(audit))
+            if request is None:
+                save(index, prepared)
+            elif not akshare_workers:
+                prepared[0]["nav_audit"]["akshare_deferred"] = True
+                _advance_audit(prepared, lambda: audit.send((None, "已暂缓 AKShare 复核")))
+                save(index, prepared)
+            else:
+                # 只在需要安排新复核且队列满时等待, 避免堆积基金历史数据.
+                if len(pending) >= akshare_workers * 2:
+                    save_ready(block=True)
+                pending[pool.submit(review_reference, *request)] = (index, prepared, audit)
+        if pending:
+            logging.info("Tushare 取数结束, 等待 %s 只基金完成 AKShare 复核", len(pending))
+        while pending:
+            save_ready(block=True)
+    return [saved[index] for index in range(len(saved))]
 
 
 def update_funds(source, database_path: Path = DATABASE_PATH, *,
                  end: date | None = None, refresh_days: int = REFRESH_DAYS,
                  full_history: bool = False, datasets: Sequence[str] | None = None,
                  codes: Sequence[str] | None = None, workers: int = 1,
-                 nav_state: str = "all") -> dict:
+                 nav_state: str = "all", akshare_workers: int = 1) -> dict:
     """默认从每只基金最后净值日前回看 7 天, 补上停更期间的数据.
 
     基础资料, 分红和经理每次重新获取; 净值和资产按各自最新日期补更.
@@ -34,12 +86,15 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
     codes 不传时更新全库, 指定时仅处理库内匹配的基金, 未入库代码报错.
     full_history 对选中的净值, 资产和日历复查全部历史.
     workers 控制并发取数数量, 有界预取, 数据库仍在主线程串行写入.
+    akshare_workers 单独控制复核并发, 为 0 时暂缓异常日期起的写入.
     nav_state 可选 all/existing/missing, 按任务开始时是否有净值筛选基金.
     本机 DuckDB 更新期间需停止网站, 不在网络请求期间开启数据库事务.
     """
     end = end or date.today()
     if not 1 <= workers <= 16:
         raise ValueError("workers must be between 1 and 16")
+    if not 0 <= akshare_workers <= MAX_AKSHARE_WORKERS:
+        raise ValueError(f"akshare_workers must be between 0 and {MAX_AKSHARE_WORKERS}")
     if nav_state not in NAV_STATES:
         raise ValueError("nav_state must be all, existing or missing")
     if refresh_days < 1:
@@ -57,7 +112,7 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
         raise FileNotFoundError("Database missing; run scripts.init_database first")
     summary = {"funds": [], "calendar": {}, "status": "completed",
                "datasets": [item for item in DATASETS if item in selected],
-               "workers": workers, "nav_state": nav_state}
+               "workers": workers, "nav_state": nav_state, "akshare_workers": akshare_workers}
     if requested_codes is not None:
         summary["requested_codes"] = sorted(requested_codes)
     rejected_dir = database_path.parent / "rejected_rows" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -76,8 +131,8 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
         if nav_state != "all":
             targets = [target for target in targets if (target[4] is not None) == (nav_state == "existing")]
         summary["target_count"] = len(targets)
-        logging.info("Update started: funds=%s datasets=%s end=%s refresh_days=%s full_history=%s workers=%s nav_state=%s",
-                     len(targets), summary["datasets"], end, refresh_days, full_history, workers, nav_state)
+        logging.info("Update started: funds=%s datasets=%s end=%s refresh_days=%s full_history=%s workers=%s nav_state=%s akshare_workers=%s",
+                     len(targets), summary["datasets"], end, refresh_days, full_history, workers, nav_state, akshare_workers)
         if not targets:
             logging.info("No funds in database, nothing to update")
             return summary
@@ -116,20 +171,11 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
 
         calendar_context = {"rows": dict(connection.execute("SELECT cal_date,is_open FROM trade_calendar WHERE exchange='SSE'").fetchall())}
 
-        def save_results(results):
-            for index, prepared in enumerate(results, start=1):
-                try:
-                    prepared = audit_update(connection, prepared, end=end, source=source, calendar_context=calendar_context)
-                except Exception as exc:
-                    prepared[1].pop("fund_nav", None)
-                    prepared[0].update(status="partial", nav_audit={"error": str(exc)[:250]})
-                record = save_fund_update(connection, prepared)
-                summary["funds"].append(record)
-                if record["status"] in ("failed", "partial"):
-                    summary["status"] = "partial"
-                logging.info("更新进度 %s/%s code=%s", index, len(targets), record["code"])
-
-        save_results(fetch_updates(prepare, targets, workers))
+        summary["funds"] = _save_results(connection, fetch_updates(prepare, targets, workers), end=end,
+                                         source=source, calendar_context=calendar_context,
+                                         akshare_workers=akshare_workers, total=len(targets))
+        if any(record["status"] in ("failed", "partial") for record in summary["funds"]):
+            summary["status"] = "partial"
     logging.info("Update finished: status=%s funds=%s failed=%s", summary["status"], len(summary["funds"]),
                  sum(r["status"] in ("failed", "partial") for r in summary["funds"]))
     return summary

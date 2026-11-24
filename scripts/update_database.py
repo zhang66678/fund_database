@@ -1,13 +1,14 @@
 """更新数据库基金数据, 支持全库, --file 批次或 --codes 指定代码."""
 
 import argparse
+import csv
 import json
 import logging
 from datetime import date, datetime
 from pathlib import Path
 
 from database.connection import DATABASE_PATH, ROOT
-from etl.update_funds import DATASETS, REFRESH_DAYS, update_funds
+from etl.update_funds import DATASETS, MAX_AKSHARE_WORKERS, REFRESH_DAYS, update_funds
 from etl.update_scope import NAV_STATES, read_update_codes
 from api.tushare_client import MIN_REQUEST_INTERVAL, Source
 from scripts.logging_utils import rotating_handler
@@ -23,6 +24,9 @@ def main() -> int:
     parser.add_argument("--full-history", action="store_true", help="对所选净值, 资产或日历复查全部历史")
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 17), metavar="1-16",
                         help="并发取数线程数, 默认 1; 数据库仍由主线程写入")
+    parser.add_argument("--akshare-workers", type=int, default=1, choices=range(MAX_AKSHARE_WORKERS + 1),
+                        metavar=f"0-{MAX_AKSHARE_WORKERS}",
+                        help="AKShare 复核线程数, 默认 1; 设为 0 暂缓并输出待复核基金清单")
     parser.add_argument("--nav-state", choices=NAV_STATES, default="all",
                         help="按是否已有净值筛选基金: all 全部, existing 已有, missing 尚无; 默认 all")
     parser.add_argument("--request-interval", type=float, default=0.15,
@@ -44,11 +48,20 @@ def main() -> int:
         summary = update_funds(source, args.database, end=args.end_date,
                                refresh_days=args.refresh_days, full_history=args.full_history,
                                datasets=args.datasets, codes=codes, workers=args.workers,
-                               nav_state=args.nav_state)
+                               nav_state=args.nav_state, akshare_workers=args.akshare_workers)
         summary["request_interval"] = args.request_interval
         if args.csv_path is not None:
             summary["source_file"] = str(args.csv_path)
         path = log_dir / f"database_update_{datetime.now():%Y%m%d_%H%M%S}.json"
+        deferred = [record["code"] for record in summary["funds"] if record.get("nav_audit", {}).get("akshare_deferred")]
+        if deferred:
+            batch = path.with_name(f"{path.stem}_akshare_pending.csv")
+            with batch.open("w", encoding="utf-8-sig", newline="") as output:
+                writer = csv.writer(output)
+                writer.writerow(["ts_code"])
+                writer.writerows([code] for code in deferred)
+            summary["akshare_pending_file"] = str(batch)
+            logging.info("待 AKShare 复核: %s 只, 清单 %s", len(deferred), batch)
         path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         return int(summary["status"] != "completed")
     except Exception as exc:

@@ -1,11 +1,13 @@
 from datetime import date
 from decimal import Decimal
+from threading import Event, get_ident
 
 import pandas as pd
 import pytest
 
 from database.connection import connect
 from database.schema import initialize
+from api.akshare_nav import fetch_nav
 from etl.update_funds import update_funds
 from etl import nav_update_audit
 
@@ -35,7 +37,7 @@ class Source:
 
     def query(self, endpoint, fields, **params):
         assert endpoint == "fund_nav"
-        return pd.DataFrame([dict(ts_code=CODE,nav_date=day.strftime('%Y%m%d'),ann_date=day.strftime('%Y%m%d'),
+        return pd.DataFrame([dict(ts_code=params["ts_code"],nav_date=day.strftime('%Y%m%d'),ann_date=day.strftime('%Y%m%d'),
                                   unit_nav=str(unit),accum_nav=str(accum),adj_nav=str(adj))
                              for day,unit,accum,adj in self.rows],columns=fields.split(','))
 
@@ -52,7 +54,7 @@ def test_daily_entry_checks_and_repairs_before_write(tmp_path, monkeypatch, case
         rows[-1] = (DAYS[2],1.02,1.02,Decimal('5.1'))
     calls = []
 
-    def fetch(code):
+    def fetch(code, day):
         calls.append(code)
         if case in {"akshare_failure", "late_failure"}:
             raise ValueError("simulated failure")
@@ -85,7 +87,7 @@ def test_known_dividend_and_weekend_need_no_akshare(tmp_path,monkeypatch):
                    [CODE,DAYS[0],DAYS[1],DAYS[1]])
         db.execute("INSERT INTO trade_calendar VALUES ('SSE','2020-01-04',0)")
         db.execute("INSERT INTO trade_calendar VALUES ('SSE','2020-01-05',0)")
-    monkeypatch.setattr(nav_update_audit,'fetch_reference',lambda code:pytest.fail('正常分红不应查询 AKShare'))
+    monkeypatch.setattr(nav_update_audit,'fetch_reference',lambda *args:pytest.fail('正常分红不应查询 AKShare'))
     result=update_funds(Source([(DAYS[1],0.8,1,2),(DAYS[2],0.81,1.01,2.025)]),path,end=date(2020,1,5),datasets=['nav'])
     assert result['status']=='completed'
     assert result['funds'][0]['nav_audit']['missing_open_dates']==[]
@@ -110,7 +112,7 @@ def test_update_command_fetches_calendar_and_fills_gap(tmp_path,monkeypatch):
     source=WithCalendar([(DAYS[2],1.02,1.02,2.04)])
     monkeypatch.setattr(update_database,'ROOT',tmp_path)
     monkeypatch.setattr(update_database,'Source',lambda:source)
-    monkeypatch.setattr(nav_update_audit,'fetch_reference',lambda code:_reference())
+    monkeypatch.setattr(nav_update_audit,'fetch_reference',lambda code, day:_reference())
     monkeypatch.setattr(sys,'argv',['update_database','--database',str(path),'--codes',CODE,
                                    '--datasets','nav','--end-date','2020-01-03'])
     assert update_database.main()==0
@@ -119,3 +121,85 @@ def test_update_command_fetches_calendar_and_fills_gap(tmp_path,monkeypatch):
     with connect(path,read_only=True) as db:
         assert db.execute('SELECT count(*) FROM trade_calendar').fetchone()[0]==3
         assert db.execute('SELECT count(*) FROM fund_nav').fetchone()[0]==3
+
+
+def test_normal_fund_is_written_while_akshare_waits(tmp_path, monkeypatch):
+    from importlib import import_module
+
+    updater = import_module("etl.update_funds")
+    path = _database(tmp_path)
+    other = "000002.OF"
+    with connect(path) as db:
+        db.execute("INSERT INTO fund_basic(ts_code,found_date,fund_type) VALUES (?,?,'混合型')", [other, DAYS[0]])
+        db.execute("INSERT INTO fund_nav VALUES (?,?,?,1,1,2,NULL)", [other, DAYS[0], DAYS[0]])
+    started, written = Event(), Event()
+    writer = get_ident()
+
+    class TwoFunds(Source):
+        def query(self, endpoint, fields, **params):
+            if params["ts_code"] == other:
+                return Source([(DAYS[1], 1.01, 1.01, 2.02), *self.rows]).query(endpoint, fields, **params)
+            return super().query(endpoint, fields, **params)
+
+    def fetch(code, day):
+        assert get_ident() != writer and code == CODE and day == DAYS[1]
+        started.set()
+        assert written.wait(5), "正常基金应在 AKShare 返回前入库"
+        return _reference()
+
+    original_save = updater.save_fund_update
+    order = []
+
+    def save(connection, prepared):
+        assert get_ident() == writer
+        record = original_save(connection, prepared)
+        order.append(record["code"])
+        if record["code"] == other:
+            assert started.wait(5)
+            written.set()
+        return record
+
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", fetch)
+    monkeypatch.setattr(updater, "save_fund_update", save)
+    result = update_funds(TwoFunds([(DAYS[2], 1.02, 1.02, 2.04)]), path, end=DAYS[2], datasets=["nav"])
+    assert order == [other, CODE]
+    assert [record["code"] for record in result["funds"]] == [CODE, other]
+    assert result["status"] == "completed"
+
+
+def test_deferred_review_writes_safe_prefix_and_exports_retry_file(tmp_path, monkeypatch):
+    import json
+    import sys
+    from scripts import update_database
+
+    path = _database(tmp_path)
+    source = Source([(DAYS[1], 1.01, 1.01, 2.02), (DAYS[2], 1.02, 1.02, 5.1)])
+    monkeypatch.setattr(update_database, "ROOT", tmp_path)
+    monkeypatch.setattr(update_database, "Source", lambda: source)
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", lambda *args: pytest.fail("暂缓模式不请求 AKShare"))
+    monkeypatch.setattr(sys, "argv", ["update_database", "--database", str(path), "--datasets", "nav",
+                                     "--end-date", str(DAYS[2]), "--akshare-workers", "0"])
+    assert update_database.main() == 1
+    log_dir = tmp_path / "logs/database"
+    summary = json.loads(next(log_dir.glob("database_update_*.json")).read_text(encoding="utf-8"))
+    assert pd.read_csv(summary["akshare_pending_file"]).ts_code.tolist() == [CODE]
+    audit = summary["funds"][0]["nav_audit"]
+    assert audit["akshare_deferred"] and audit["unresolved"][0]["nav_date"] == str(DAYS[2])
+    with connect(path, read_only=True) as db:
+        assert db.execute("SELECT max(nav_date) FROM fund_nav").fetchone()[0] == DAYS[1]
+
+
+@pytest.mark.parametrize("missing", ["单位净值走势", "累计净值走势"])
+def test_akshare_skips_remaining_requests_when_day_is_missing(missing):
+    calls = []
+
+    class Akshare:
+        def fund_open_fund_info_em(self, *, symbol, indicator):
+            calls.append(indicator)
+            assert indicator in ("单位净值走势", "累计净值走势")
+            day = DAYS[0] if indicator == missing else DAYS[1]
+            return pd.DataFrame({"净值日期": [str(day)], indicator.removesuffix("走势"): [1.0]})
+
+    with pytest.raises(ValueError, match="缺少当日"):
+        fetch_nav(Akshare(), CODE, required_date=DAYS[1])
+    assert calls == (["单位净值走势"] if missing == "单位净值走势" else ["单位净值走势", "累计净值走势"])

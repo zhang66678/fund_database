@@ -45,7 +45,7 @@ def _dividends(frame):
     return cash
 
 
-def fetch_nav(client, code, *, before_request=None):
+def fetch_nav(client, code, *, before_request=None, required_date=None):
     """一次复核只请求同一份额的四个指标, 保留接口日期."""
     def query(indicator):
         if before_request is not None:
@@ -53,20 +53,26 @@ def fetch_nav(client, code, *, before_request=None):
         return client.fund_open_fund_info_em(symbol=code.removesuffix(".OF"), indicator=indicator)
 
     unit = _nav_values(query("单位净值走势"), "单位净值")
+    if required_date is not None and required_date not in unit:
+        raise ValueError("AKShare 缺少当日单位净值")
     accum = _nav_values(query("累计净值走势"), "累计净值")
+    if required_date is not None and required_date not in accum:
+        raise ValueError("AKShare 缺少当日累计净值")
     cash = _dividends(query("分红送配详情"))
     splits = query("拆分详情")
     return unit, accum, cash, set() if splits.empty else set(_dates(splits, "拆分折算日"))
 
 
 if __name__ == "__main__":
+    from datetime import date
     import json
     import sys
     import akshare
 
     akshare.set_timeout((10, 30))
     try:
-        unit, accum, cash, splits = fetch_nav(akshare, sys.argv[1])
+        required_date = date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else None
+        unit, accum, cash, splits = fetch_nav(akshare, sys.argv[1], required_date=required_date)
         print(json.dumps({"unit": [(str(day), value) for day, value in unit.items()],
                           "accum": [(str(day), value) for day, value in accum.items()],
                           "cash": [(str(day), value) for day, value in cash.items()],

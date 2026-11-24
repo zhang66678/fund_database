@@ -323,7 +323,17 @@ AKShare 已核实的收益也用于补齐本地复权空值. 筛查会同时保�
 
 缺失检查截至本轮截止日与昨天中的较早日期, 并按本地到期或终止日期截断. 休市日跳过. 日历覆盖不足时自动补取 SSE 日历, 包括只更新 `nav` 的情况.
 
-异常时每只基金获取一组 AKShare 单位净值、累计净值、分红和折算信息. 核对通过后, 以前一笔有效复权净值为基准补数或修正, 再接续后续日期的复权口径. AKShare 失败、数值冲突或依据不足时, 暂缓该基金从异常日起的净值写入, 更新结果标为 `partial`.
+异常时由独立线程取 AKShare 数据, 主线程可以继续审核和写入正常基金. `--akshare-workers` 默认 1, 可设为 1–4. 新复核请求达到队列上限时等待空位, 取数结束后等待剩余复核. 每只基金先检查异常日的单位和累计净值, 缺日期时结束该次复核, 有匹配数据才查分红和折算. 核对通过后, 以前一笔有效复权净值为基准补数或修正, 再接续后续日期的复权口径.
+
+AKShare 连接缓慢或大批基金待核时, 可分两步执行. 第一轮用 `--akshare-workers 0` 暂缓在线复核, 继续写入正常基金和已通过审核的异常日前记录. 等第一轮结束后, 用其日志打印的待复核 CSV 指定第二轮范围, 沿用第一轮的截止日期和回看天数:
+
+```powershell
+$fundUpdateEnd = Get-Date -Format yyyy-MM-dd
+.\.venv\Scripts\python.exe -m scripts.update_database --datasets nav calendar --workers 8 --akshare-workers 0 --end-date $fundUpdateEnd
+.\.venv\Scripts\python.exe -m scripts.update_database --file "logs/database/第一轮实际生成的待复核清单.csv" --datasets nav --workers 4 --akshare-workers 2 --end-date $fundUpdateEnd
+```
+
+暂缓复核、接口失败、数值冲突或依据不足时, 从异常日起的净值暂不写入, 更新状态为 `partial` (CLI 退出码 1). 待复核 CSV 在第一轮结束时生成, 字段 `ts_code` 可直接传给 `--file`.
 
 结果记录在原有更新摘要各基金的 `nav_audit` 中, 包含缺失日、补齐日、修正日及未解决原因. AKShare 没有提供公告日期, 新补净值日使用净值日期作为 `ann_date` 存储键, 可由 `filled_dates` 追溯. Tushare 已有记录沿用原公告日期. 相邻 `akshare` 虚拟环境可复用, 也可直接在项目环境安装 AKShare.
 
