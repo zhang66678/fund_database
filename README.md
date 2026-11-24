@@ -25,6 +25,8 @@ python -m venv .venv
 
 更新数据库前请停止 Streamlit，避免 DuckDB 文件写锁冲突。需要批量扩充基金时，先运行 `scripts.update_fund_list` 更新总名单快照，再用 `scripts.add_fund --from-list` 生成批次。更多命令和失败处理见 [数据流程](docs/etl.md)。
 
+独立的 [React 前端](frontend/README.md) 提供基金分析、基金对比和数据说明，查询由 FastAPI 只读访问现有服务。更新主库前也请停止新的查询服务。
+
 全库日常维护可运行 `.\.venv\Scripts\python.exe -m scripts.sync_fund_list`, 一次获取名单, 添加新基金并同步已有基金的资料和状态; 今天已下载名单时加 `--from-list` 复用本地快照. 同步后继续使用 `scripts.update_database` 更新净值等数据.
 
 iFinD 净值独立存入 `data/ifind_nav.duckdb`. 名单复用上述 `scripts.sync_fund_list`, 然后运行 `.\.venv\Scripts\python.exe -m scripts.update_ifind_nav --workers 4` 即可并发更新公共名单中的全库净值: 已有数据增量更新, 新基金自动回填历史. 页面暂仍使用现有来源模式. 范围筛选及核对命令见 [iFinD 独立净值库](docs/etl.md#ifind-独立净值库).
@@ -39,6 +41,7 @@ iFinD 净值独立存入 `data/ifind_nav.duckdb`. 名单复用上述 `scripts.sy
 | Tushare / iFinD 接口、字段、权限与接入范围 | [数据源](docs/data-sources.md) |
 | 环境、测试、编码与维护约定 | [开发约定](docs/development.md) |
 | 页面功能、交互与图表样式 | [页面说明](app/README.md) |
+| React 前端启动与离线验证 | [前端说明](frontend/README.md) |
 | 表结构、UPSERT、查询约定 | [数据库说明](database/README.md) |
 | 探索脚本与历史报告 | [研究说明](research/README.md) |
 | iFinD 调用示例 | [iFinD 示例](ifind_test/README.md) |
@@ -56,6 +59,8 @@ flowchart LR
     J --> F
     E --> F[services<br/>查询与指标]
     F --> G[app<br/>Streamlit + Plotly]
+    F --> K[web_api<br/>FastAPI 只读查询]
+    K --> L[frontend<br/>React + ECharts]
 ```
 
 页面只依赖服务层；服务层只依赖 `FundRepository` 接口。详细规则见 [架构说明](docs/architecture.md)。
@@ -69,6 +74,8 @@ flowchart LR
 | `database/` | 连接、表结构、UPSERT、DuckDB / CSV / iFinD 查询实现 |
 | `services/` | 基金查询、日期对齐、收益回撤、七项指标、多基金对比、同类涨幅与排名 |
 | `app/` | Streamlit 页面、组件、样式 |
+| `web_api/` | FastAPI 只读接口与静态前端入口 |
+| `frontend/` | React 基金分析、基金对比和数据说明 |
 | `scripts/` | 建库、更新名单、添加基金、更新数据库的命令入口 |
 | `docs/` | 架构、数据流程、指标、数据源和开发约定 |
 | `tests/` | 数据导入、更新、服务、指标和页面测试 |

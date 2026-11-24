@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-background: #f5f7fa;
+  --color-foreground: #14253a;
+  --color-card: #ffffff;
+  --color-card-foreground: #14253a;
+  --color-border: #dce3eb;
+  --color-input: #dce3eb;
+  --color-primary: #234fd2;
+  --color-primary-foreground: #ffffff;
+  --color-muted: #edf1f6;
+  --color-muted-foreground: #52637b;
+  --color-secondary: #edf1f6;
+  --color-secondary-foreground: #14253a;
+  --color-accent: #ecf2ff;
+  --color-accent-foreground: #2147b5;
+  --color-ring: #446ae0;
+  --color-destructive: #a82820;
+  --color-gain: #b42318;
+  --color-loss: #13704e;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased tabular-nums;
+  }
+}
