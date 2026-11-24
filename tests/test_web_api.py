@@ -68,6 +68,25 @@ def test_missing_database_returns_unavailable_without_creating_file(tmp_path):
     assert not path.exists()
 
 
+def test_analysis_with_no_nav_in_range_returns_fund_details(database):
+    with connect(database) as db:
+        db.execute("UPDATE fund_basic SET found_date='2020-01-01' WHERE ts_code='000001.OF'")
+        db.execute("""INSERT INTO fund_dividend (ts_code, ann_date, ex_date, div_cash, div_proc)
+                   VALUES ('000001.OF','2024-01-19','2024-01-20',0.05,'实施')""")
+
+    params = {"start_date": "2024-01-03", "end_date": "2024-01-03"}
+    with TestClient(create_app(database)) as client:
+        response = client.get("/api/v1/funds/000001/analysis", params=params)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["fund"] == {"code": "000001.OF", "name": "测试基金"}
+        assert result["actual_range"] is None and result["nav"] == result["performance"] == []
+        assert result["metrics"] is None
+        assert result["details"]["basic"]["found_date"] == "2020-01-01"
+        assert result["details"]["dividends"][0]["div_cash"] == 0.05
+        assert client.get("/api/v1/funds/999999/analysis", params=params).status_code == 404
+
+
 def test_benchmark_disclosures_and_comparison_reuse_local_data(database):
     with connect(database) as db:
         db.execute("UPDATE fund_basic SET found_date='2020-01-01', fund_type='混合型' WHERE ts_code='000001.OF'")

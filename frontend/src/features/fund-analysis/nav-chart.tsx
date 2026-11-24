@@ -163,7 +163,7 @@ function Chart({ options, series, label, drawdown = false }: {
   )
 }
 
-export default memo(function NavChart({ result, curves }: { result: FundAnalysis; curves: Curve[] }) {
+export default memo(function NavChart({ result, range, curves }: { result: FundAnalysis; range: DateRange; curves: Curve[] }) {
   const chart = useMemo(() => {
     const navCurves = curveOptions.filter(([key]) => key !== "drawdown" && key !== "cumulative_return" && curves.includes(key))
     const nav = navCurves.length > 0
@@ -187,8 +187,8 @@ export default memo(function NavChart({ result, curves }: { result: FundAnalysis
     }
     if (drawdown) series.push(line("回撤", "#13704e", result.performance.map((point) => [Date.parse(point.nav_date), point.drawdown]),
       Number(nav) + Number(returns), true, true, Number(nav || returns)))
-    return { series, lowerPanel: drawdown && (nav || returns), options: chartOptions(result.actual_range, series, { nav, returns, drawdown }) }
-  }, [result, curves])
+    return { series, lowerPanel: drawdown && (nav || returns), options: chartOptions(range, series, { nav, returns, drawdown }) }
+  }, [result, range, curves])
   if (!chart.series.length) return <p className="mt-3 text-sm text-muted-foreground">所选曲线在此区间内暂无可展示数据。</p>
   return <Chart options={chart.options} series={chart.series} label="基金净值与收益走势" drawdown={chart.lowerPanel} />
 })

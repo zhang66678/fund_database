@@ -88,7 +88,7 @@ export interface PeerReturns {
 
 export interface FundAnalysis {
   fund: Fund
-  actual_range: DateRange
+  actual_range: DateRange | null
   nav: Array<{
     nav_date: string
     unit_nav: number | null

@@ -27,8 +27,7 @@ function Choice({ label, checked, onChange }: { label: string; checked: boolean;
 
 export function FundAnalysisPage() {
   const [selected, setSelected] = useState<Selection | null>(null)
-  const [range, setRange] = useState<DateRange>(emptyRange)
-  const [preset, setPreset] = useState<Preset>(defaultPreset)
+  const [{ range, preset }, setDates] = useState<{ range: DateRange; preset: Preset }>({ range: emptyRange, preset: defaultPreset })
   const [curves, setCurves] = useState<Curve[]>(defaultCurves)
   const [benchmarks, setBenchmarks] = useState<string[]>([])
   const [catalog, setCatalog] = useState<Fund[]>([])
@@ -52,8 +51,17 @@ export function FundAnalysisPage() {
   async function select(fund: Fund) {
     const coverage = await readCoverage(fund.code)
     setSelected({ ...fund, coverage })
-    setPreset(defaultPreset)
-    setRange(presetRange(defaultPreset, coverage))
+    function clamp(date: string) {
+      if (!date) return date
+      if (date < coverage.start_date) return coverage.start_date
+      return date > coverage.end_date ? coverage.end_date : date
+    }
+    setDates(({ range, preset }) => ({
+      preset,
+      range: preset === "自定义"
+        ? { start_date: clamp(range.start_date), end_date: clamp(range.end_date) }
+        : presetRange(preset, coverage),
+    }))
   }
 
   async function analyze(event: FormEvent<HTMLFormElement>) {
@@ -95,7 +103,7 @@ export function FundAnalysisPage() {
             <form id="analysis-query" onSubmit={analyze} className="flex flex-wrap items-end gap-2">
               <div className="w-full sm:w-auto">
                 <RangeFields coverage={selected?.coverage ?? null} range={range} preset={preset}
-                  onChange={(dates, next) => { setRange(dates); setPreset(next) }} />
+                  onChange={(range, preset) => setDates({ range, preset })} />
               </div>
               <Button type="submit" className="w-full sm:w-auto" disabled={!selected || running || !range.start_date || !range.end_date}>
                 {running ? "查询中…" : "查询"}
@@ -129,7 +137,7 @@ export function FundAnalysisPage() {
         </CardContent>
       </Card>
       <QueryFeedback modified={modified && !running} error={error} />
-      {submitted ? <AnalysisResult result={submitted.result} curves={submitted.curves} catalog={catalog} /> : (
+      {submitted ? <AnalysisResult result={submitted.result} requested={submitted.range} curves={submitted.curves} catalog={catalog} /> : (
         <WorkspaceEmpty mode="analysis" picked={selected ? 1 : 0} busy={running} />
       )}
     </>

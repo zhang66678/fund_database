@@ -1,4 +1,4 @@
-"""使用模拟接口离线检查侧栏, 运行前启动 Vite."""
+"""使用模拟接口离线检查侧栏和单基金查询, 运行前启动 Vite."""
 
 import sys
 from pathlib import Path
@@ -12,7 +12,8 @@ def check_navigation(url):
     dates = {"start_date": "2024-01-02", "end_date": "2024-01-03"}
     responses = {
         "/api/v1/benchmarks": [],
-        "/api/v1/funds/000001.OF/coverage": dates,
+        "/api/v1/funds/000001.OF/coverage": {"start_date": "2020-01-01", "end_date": dates["end_date"]},
+        "/api/v1/funds/000002.OF/coverage": {"start_date": "2020-06-01", "end_date": "2024-06-04"},
         "/api/v1/funds/000001.OF/analysis": {
             "fund": fund, "actual_range": dates,
             "nav": [{"nav_date": date, "unit_nav": value, "accum_nav": value, "adj_nav": value}
@@ -24,6 +25,13 @@ def check_navigation(url):
             "details": {"basic": None, "asset": None, "dividends": [], "managers": [], "errors": {}},
             "peer_returns": None, "peer_error": None,
         },
+    }
+    responses["/api/v1/funds/000002.OF/analysis"] = {
+        **responses["/api/v1/funds/000001.OF/analysis"],
+        "fund": {"code": "000002.OF", "name": "资料测试基金"},
+        "actual_range": None, "nav": [], "performance": [],
+        "details": {"basic": {"found_date": "2019-01-01"}, "asset": None,
+                    "dividends": [], "managers": [], "errors": {}},
     }
     screenshots = Path(__file__).resolve().parents[2] / "logs" / "previews"
     screenshots.mkdir(parents=True, exist_ok=True)
@@ -55,6 +63,8 @@ def check_navigation(url):
             main.get_by_role("button", name="使用代码", exact=True).click()
             main.get_by_role("button", name="查询", exact=True).click()
             expect(main.locator("canvas")).to_be_visible()
+            expect(main.get_by_text("已提交区间 2023-01-03 至 2024-01-03")).to_be_visible()
+            expect(main.get_by_text("实际净值区间 2024-01-02 至 2024-01-03")).to_be_visible()
             canvas = main.locator("canvas").element_handle()
             navigation.get_by_role("link", name="基金对比").click()
             active("基金对比")
@@ -97,8 +107,44 @@ def check_navigation(url):
                 assert abs(sidebar.bounding_box()["y"]) < 1
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshots / "sidebar-mobile.png"), full_page=True, animations="disabled")
+
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            navigation.get_by_role("link", name="基金分析").click()
+            active("基金分析")
+
+            def select_fund(code):
+                main.get_by_role("searchbox").fill(code)
+                main.get_by_role("button", name="使用代码", exact=True).click()
+
+            dates_form = main.locator("#analysis-query")
+            preset = dates_form.get_by_label("查询区间")
+            start = dates_form.get_by_label("开始日期")
+            end = dates_form.get_by_label("结束日期")
+            select_fund("000001")
+            preset.select_option("近3年")
+            select_fund("000002")
+            expect(preset).to_have_value("近3年")
+            expect(start).to_have_value("2021-06-04")
+            expect(end).to_have_value("2024-06-04")
+
+            start.fill("2024-03-01")
+            end.fill("2024-03-02")
+            main.get_by_role("button", name="查询", exact=True).click()
+            expect(main.get_by_text("所选区间暂无净值。可调整日期查看走势。")).to_be_visible()
+            expect(main.get_by_text("已提交区间 2024-03-01 至 2024-03-02")).to_be_visible()
+            expect(main.get_by_text("2019-01-01", exact=True)).to_be_visible()
+            for label in ("基金概览", "分红记录", "基金经理", "资产信息"):
+                expect(main.get_by_role("heading", name=label, exact=True)).to_be_visible()
+            expect(main.locator("canvas")).to_have_count(0)
+
+            start.fill("2023-09-01")
+            select_fund("000001")
+            expect(preset).to_have_value("自定义")
+            expect(start).to_have_value("2023-09-01")
+            expect(end).to_have_value("2024-01-03")
+            expect(main.get_by_text("已提交区间 2024-03-01 至 2024-03-02")).to_be_visible()
             assert not errors, errors
-            print("PASS: 左侧布局, 导航与历史, 查询状态和图表保留, 键盘跳转, 768/390/320px 布局")
+            print("PASS: 导航与查询状态, 窄屏布局, 换基金日期, 区间展示和无净值资料")
         finally:
             browser.close()
 

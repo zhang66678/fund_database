@@ -127,7 +127,7 @@ class BenchmarkSeries(Fund):
 
 class FundAnalysis(BaseModel):
     fund: Fund
-    actual_range: DateRange
+    actual_range: DateRange | None
     nav: list[NavPoint]
     performance: list[PerformancePoint]
     performance_error: str | None

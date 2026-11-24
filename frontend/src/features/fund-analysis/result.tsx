@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react"
 import { CalendarDays, ChartNoAxesCombined, ChevronDown, Gauge, Info } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { MetricNotes } from "@/components/metric-notes"
-import type { Fund, FundAnalysis } from "@/lib/api"
+import type { DateRange, Fund, FundAnalysis } from "@/lib/api"
 import { direction, metricsFields, percent, ratio, signedPercent } from "@/lib/metrics"
 import type { Curve } from "./curves"
 import { FundDisclosures, FundOverview } from "./disclosures"
@@ -54,10 +54,13 @@ function PerformanceCard({ metrics, error }: { metrics: FundAnalysis["metrics"];
   )
 }
 
-export function AnalysisResult({ result, curves, catalog }: { result: FundAnalysis; curves: Curve[]; catalog: Fund[] }) {
+export function AnalysisResult({ result, requested, curves, catalog }: {
+  result: FundAnalysis; requested: DateRange; curves: Curve[]; catalog: Fund[]
+}) {
   const last = result.nav.at(-1)
   const change = result.performance.at(-1)?.cumulative_return
   const { metrics, fund, actual_range: range } = result
+  const showRequested = !range || range.start_date !== requested.start_date || range.end_date !== requested.end_date
   const type = result.details.basic?.fund_type
   const values = [
     ["期末单位净值", last?.unit_nav == null ? "—" : navNumber.format(last.unit_nav), ""],
@@ -86,38 +89,50 @@ export function AnalysisResult({ result, curves, catalog }: { result: FundAnalys
                   {type ? <span className="rounded-md bg-accent px-1.5 py-0.5 text-accent-foreground">{type}</span> : null}
                 </p>
               </div>
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <CalendarDays aria-hidden="true" className="size-3.5 shrink-0" />{range.start_date} 至 {range.end_date}
-              </p>
-            </div>
-            <dl className="grid grid-cols-3 divide-x rounded-lg border bg-background">
-              {values.map(([label, value, color]) => (
-                <div key={label} className="row-span-2 grid min-w-0 grid-rows-subgrid gap-1 px-2.5 py-3 sm:px-4">
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className={`break-words text-lg leading-tight font-semibold sm:text-2xl ${color}`}>{value}</dd>
+              <div className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <CalendarDays aria-hidden="true" className="size-3.5 shrink-0" />
+                <div className="space-y-1">
+                  {range ? <p>实际净值区间 {range.start_date} 至 {range.end_date}</p> : null}
+                  {showRequested ? <p>已提交区间 {requested.start_date} 至 {requested.end_date}</p> : null}
                 </div>
-              ))}
-            </dl>
-            <h3 className="mt-5 flex items-center gap-2 text-sm font-semibold">
-              <ChartNoAxesCombined aria-hidden="true" className="size-4 text-primary" />净值与收益走势
-            </h3>
-            <Suspense fallback={<p className="py-8 text-sm text-muted-foreground" role="status">正在加载图表…</p>}>
-              <NavChart result={result} curves={curves} />
-            </Suspense>
-            {warnings.length ? (
-              <div className="mt-2 flex items-start gap-2 rounded-md bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                <ul className="space-y-0.5">{warnings.map((message) => <li key={message}>{message}</li>)}</ul>
               </div>
-            ) : null}
+            </div>
+            {range ? (
+              <>
+                <dl className="grid grid-cols-3 divide-x rounded-lg border bg-background">
+                  {values.map(([label, value, color]) => (
+                    <div key={label} className="row-span-2 grid min-w-0 grid-rows-subgrid gap-1 px-2.5 py-3 sm:px-4">
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className={`break-words text-lg leading-tight font-semibold sm:text-2xl ${color}`}>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <h3 className="mt-5 flex items-center gap-2 text-sm font-semibold">
+                  <ChartNoAxesCombined aria-hidden="true" className="size-4 text-primary" />净值与收益走势
+                </h3>
+                <Suspense fallback={<p className="py-8 text-sm text-muted-foreground" role="status">正在加载图表…</p>}>
+                  <NavChart result={result} range={range} curves={curves} />
+                </Suspense>
+                {warnings.length ? (
+                  <div className="mt-2 flex items-start gap-2 rounded-md bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                    <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    <ul className="space-y-0.5">{warnings.map((message) => <li key={message}>{message}</li>)}</ul>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <p role="status" className="rounded-md border bg-background px-4 py-5 text-sm text-muted-foreground">
+                所选区间暂无净值。可调整日期查看走势。
+              </p>
+            )}
           </CardContent>
         </Card>
         <aside aria-label="绩效与概览" className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-1">
-          <PerformanceCard metrics={metrics} error={result.metrics_error} />
+          {range ? <PerformanceCard metrics={metrics} error={result.metrics_error} /> : null}
           <FundOverview details={result.details} />
         </aside>
       </div>
-      <PeerPanel data={result.peer_returns} error={result.peer_error} />
+      {range ? <PeerPanel data={result.peer_returns} error={result.peer_error} /> : null}
       <FundDisclosures details={result.details} />
     </>
   )

@@ -116,12 +116,18 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             nav = service.get_nav(code, start_date, end_date)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        if nav.empty:
-            raise HTTPException(404, "所选日期范围内暂无净值数据。")
-
         # 代码已由 get_nav 验证, 此处仅匹配返回的基金名称.
         code = code.strip().upper().removesuffix(".OF") + ".OF"
-        name = service.list_available_funds().get(code, "名称未提供")
+        funds = service.list_available_funds()
+        fund = Fund(code=code, name=funds.get(code, "名称未提供"))
+        if nav.empty:
+            if code not in funds:
+                raise HTTPException(404, "暂无该基金的本地净值数据。")
+            return FundAnalysis(
+                fund=fund, actual_range=None, nav=[], performance=[], performance_error=None,
+                metrics=None, metrics_error=None, benchmarks=[], benchmark_errors={},
+                details=_details(service, code), peer_returns=None, peer_error=None,
+            )
 
         performance, performance_error = [], None
         try:
@@ -150,7 +156,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             peer_error = DATA_ERROR
 
         return FundAnalysis(
-            fund=Fund(code=code, name=name),
+            fund=fund,
             actual_range=DateRange(start_date=nav.nav_date.min().date(), end_date=nav.nav_date.max().date()),
             nav=_records(nav),
             performance=performance,
