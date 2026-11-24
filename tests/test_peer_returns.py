@@ -1,71 +1,18 @@
 """验证细分类来源, 周期边界, 公告版本和同类比较, 不请求真实网络."""
 
 from datetime import date
-from types import SimpleNamespace
 import json
 import sys
 
 import pandas as pd
 import pytest
 
-from api.ifind_categories import CATEGORY_FIELDS, fetch_categories
 from database.connection import connect
 from database.duckdb_repository import DuckDBFundRepository
 from database.repository import PEER_CATEGORY_SOURCE
 from database.schema import initialize
 from etl import fund_categories
 from services.fund_service import FundService
-
-
-class CategoryClient:
-    """模拟已鉴权客户端, 分类值仅用于验证映射, 不代表真实基金分类."""
-
-    def __init__(self):
-        self.calls = []
-        self.values = {"000001.OF": ("混合型", "灵活配置型", "测试三级"),
-                       "000002.OF": ("混合型", "偏股混合型", None)}
-
-    def query(self, endpoint, payload):
-        self.calls.append((endpoint, payload))
-        return {"_fetched_at": "2026-11-02T01:00:00+00:00", "tables": [
-            {"thscode": code, "table": {field: [value] for field, value in zip(CATEGORY_FIELDS, self.values[code])}}
-            for code in payload["codes"].split(",") if code in self.values
-        ]}
-
-
-def test_ifind_uses_user_provided_indicators_and_keeps_missing_classification():
-    client = CategoryClient()
-    client.values["000002.OF"] = ("混合型", "--", "可用三级")
-    frame = fetch_categories(client, ["000001.OF", "000002.OF", "000003.OF"])
-    assert client.calls == [("basic_data_service", {
-        "codes": "000001.OF,000002.OF,000003.OF", "indipara": [
-            {"indicator": "ths_invest_type_first_classi_fund", "indiparams": []},
-            {"indicator": "ths_invest_type_second_classi_fund", "indiparams": []},
-            {"indicator": "ths_tzlxsjfl_fund", "indiparams": []},
-        ],
-    })]
-    assert frame.category.iloc[0] == "混合型 / 灵活配置型"
-    assert frame.category.iloc[1:].isna().all()
-    assert frame.class_level3.iloc[:2].tolist() == ["测试三级", "可用三级"]
-    assert pd.isna(frame.class_level3.iloc[2])
-    assert frame.attrs["fetched_at"] == "2026-11-02T01:00:00+00:00"
-
-
-@pytest.mark.parametrize("failure", ["unexpected_code", "duplicate", "missing_field", "multiple_rows"])
-def test_invalid_ifind_category_response_is_rejected(failure):
-    table = {"thscode": "000001.OF", "table": {field: ["测试分类"] for field in CATEGORY_FIELDS}}
-    tables = [table]
-    if failure == "unexpected_code":
-        table["thscode"] = "000002.OF"
-    elif failure == "duplicate":
-        tables.append(table)
-    elif failure == "missing_field":
-        table["table"].pop("ths_invest_type_second_classi_fund")
-    else:
-        table["table"] = {field: ["甲", "乙"] for field in CATEGORY_FIELDS}
-    client = SimpleNamespace(query=lambda *args: {"tables": tables})
-    with pytest.raises(ValueError, match="iFinD 分类"):
-        fetch_categories(client, ["000001.OF"])
 
 
 def test_category_snapshots_are_idempotent_and_missing_funds_do_not_use_old_categories(tmp_path):

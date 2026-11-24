@@ -42,12 +42,11 @@ npm.cmd --prefix frontend run build
 | 分层、依赖方向、目录职责 | [架构说明](docs/architecture.md) |
 | 添加基金、增量更新、批次、快照导入 | [数据流程](docs/etl.md) |
 | 净值、收益、回撤、七项指标与对比口径 | [指标与对比](docs/metrics.md) |
-| Tushare / iFinD 接口、字段、权限与接入范围 | [数据源](docs/data-sources.md) |
+| 数据源接口、字段与接入范围 | [数据源](docs/data-sources.md) |
 | 环境、测试、编码与维护约定 | [开发约定](docs/development.md) |
 | 页面功能、启动与离线验证 | [前端说明](frontend/README.md) |
 | 表结构、UPSERT、查询约定 | [数据库说明](database/README.md) |
 | 探索脚本与历史报告 | [研究说明](research/README.md) |
-| iFinD 调用示例 | [iFinD 示例](ifind_test/README.md) |
 
 ## 架构
 
@@ -68,9 +67,9 @@ flowchart LR
 
 | 目录 | 内容 |
 | --- | --- |
-| `api/` | Tushare / iFinD 客户端、请求字段、限频与缓存 |
+| `api/` | Tushare 客户端、请求字段、限频与 AKShare 复核取数 |
 | `etl/` | 名单快照、分页取数、清洗、添加基金、增量更新、快照导入 |
-| `database/` | 连接、表结构、UPSERT、DuckDB / CSV / iFinD 查询实现 |
+| `database/` | 连接、表结构、UPSERT、DuckDB / CSV 查询实现 |
 | `services/` | 基金查询、日期对齐、收益回撤、七项指标、多基金对比、同类涨幅与排名 |
 | `web_api/` | FastAPI 只读接口与静态前端入口 |
 | `frontend/` | React 基金分析、基金对比和数据说明 |
@@ -78,7 +77,6 @@ flowchart LR
 | `docs/` | 架构、数据流程、指标、数据源和开发约定 |
 | `tests/` | 数据导入、更新、服务、指标和页面测试 |
 | `research/` | 一次性数据探索与历史核查，不被正式流程依赖 |
-| `ifind_test/` | iFinD 取数验证脚本 |
 | `data/` | 本地数据库、快照、批次和工具，不提交 Git |
 | `logs/` | 按 database / fund_list / fund_add / research / demo / previews 分类的日志及摘要, 不提交 Git |
 

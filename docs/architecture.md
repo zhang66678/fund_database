@@ -22,7 +22,7 @@ Tushare Pro
 | --- | --- | --- |
 | `api/` | 数据源请求与异常分类 | 第三方 SDK |
 | `etl/` | 取数、清洗、写入编排 | `api`、`database` |
-| `database/` | 连接、schema、读写和在线查询适配 | DuckDB / pandas、iFinD HTTP 客户端 |
+| `database/` | 连接、表结构、读写与查询适配 | DuckDB、pandas |
 | `services/` | 查询用例、指标、对比 | `database.repository` 的接口 |
 | `web_api/` | 只读接口、响应模型和静态入口 | `services`、数据库查询实现 |
 | `frontend/` | 页面与图表 | `web_api` HTTP 接口、前端组件 |
@@ -33,7 +33,7 @@ Tushare Pro
 - 页面不导入 DuckDB，也不调用 Tushare。
 - 服务层通过 `FundRepository` Protocol 访问数据，不依赖具体存储实现。
 - `etl` 可以依赖 `database`，反向不允许。
-- `research/` 和 `ifind_test/` 是旁路，正式流程不依赖它们。
+- `research/` 存放独立研究脚本，正式流程不依赖它们。
 
 ## 关键接口
 
@@ -53,7 +53,6 @@ Tushare Pro
 
 - `DuckDBFundRepository`: 默认实现, 缓存少量只读结果, 主文件或 WAL 变化时失效. 未命中时打开并关闭只读连接, 单基金历史净值复用于不同区间查询.
 - `CsvFundRepository`：对照实现，仅支持净值、名称、日历和基础资料。
-- `IfindFundRepository`：通过 `api.ifind_client` 在线查询基金资料和净值，不入库；本地名单只供代码选择，SSE 日历供现有指标计算。
 
 ### `FundService`
 
@@ -85,21 +84,17 @@ Tushare Pro
 
 `etl/sync_fund_list.py` 校验完整快照, 复用基础字段批量新增及更新 `fund_basic`, 保留名单外基金和历史数据. `scripts/sync_fund_list.py` 默认先获取最新快照再同步, `--from-list` 可复用本地完整名单, 不逐只调用接口.
 
-`web_api/main.py` 为每次请求组装使用 DuckDB 的 `FundService`, 当前请求内复用只读查询缓存. React 通过 API 获取数据. CSV 和 iFinD 查询适配器保留用于对照和历史核查.
+`web_api/main.py` 为每次请求组装使用 DuckDB 的 `FundService`, 当前请求内复用只读查询缓存. React 通过 API 获取数据. CSV 查询实现保留用于快照对照.
 
-iFinD 独立净值库保留为历史归档. 原采集链路为 `scripts/update_ifind_nav.py -> etl/ifind_nav.py -> api/ifind_nav.py -> database/ifind_nav_store.py`, 仅写入 `data/ifind_nav.duckdb` 的净值表, 本地 Tushare 档案只读提供代码和成立日期. 在线适配器复用同一净值解析函数. `research/compare_nav_sources.py` 只读两库生成抽样核对文件.
-
-两源的采集工具复用 `scripts.sync_fund_list` 同步公共名单, `etl/update_scope.py` 共用批次 CSV 读取, 更新默认值和限制在途数量的取数线程池. 各自按净值覆盖筛选范围, 工作线程取数, 主线程写库.
-
-iFinD 客户端为每个线程复用独立 HTTP Session; 更新任务通过 `nav_writer` 复用主线程写库连接, 仍保留单基金事务. 日志和摘要分别记录取数与写入耗时.
+`etl/update_scope.py` 负责批次 CSV 读取和限制线程池中的在途任务数. 数据更新由工作线程取数, 主线程写库.
 
 ## 目录职责
 
 | 目录 | 主要文件 |
 | --- | --- |
-| `api/` | `tushare_client.py`、`fund_fields.py`、`ifind_client.py` |
+| `api/` | `tushare_client.py`、`fund_fields.py`、`akshare_nav.py` |
 | `etl/` | `extract.py`、`fund_list.py`、`sync_fund_list.py`、`import_snapshot.py`、`add_funds.py`、`update_funds.py` |
-| `database/` | `connection.py`、`schema.py`、`writer.py`、`repository.py`、`duckdb_repository.py`、`csv_repository.py`、`ifind_repository.py` |
+| `database/` | `connection.py`、`schema.py`、`writer.py`、`repository.py`、`duckdb_repository.py`、`csv_repository.py` |
 | `services/` | `fund_service.py`、`fund_metrics.py` |
 | `web_api/` | `main.py`、`schemas.py` |
 | `frontend/` | `src/navigation.ts`、`src/features/`、`src/components/` |
@@ -119,7 +114,7 @@ iFinD 客户端为每个线程复用独立 HTTP Session; 更新任务通过 `nav
 
 当前路径定义分布在：
 
-- `database/connection.py`：`ROOT`、`DATABASE_PATH`、`IFIND_DATABASE_PATH`、连接生命周期。
+- `database/connection.py`：`ROOT`、`DATABASE_PATH` 和连接生命周期。
 - `api/tushare_client.py`：项目根目录，用于定位 `.env`。
 - `web_api/main.py`：使用 `DATABASE_PATH` 指定查询库，默认读取 `data/fund_database.duckdb`。
 

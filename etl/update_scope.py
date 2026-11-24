@@ -1,4 +1,4 @@
-"""两源更新共用的范围, 默认值和并发取数, 空批次不能回退为全库."""
+"""数据库更新的范围, 默认值和并发取数, 空批次不能回退为全库."""
 
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
