@@ -1,6 +1,6 @@
 # 数据更新指南
 
-在项目根目录的 PowerShell 中运行以下命令. **写入数据库前先停止 Streamlit, 同一时间只运行一个更新任务.** 默认数据库为 `data/fund_database.duckdb`.
+在项目根目录的 PowerShell 中运行以下命令. **写入主库前先停止 FastAPI, 同一时间只运行一个更新任务.** 默认数据库为 `data/fund_database.duckdb`.
 
 Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入规则见 [数据库说明](../database/README.md).
 
@@ -32,7 +32,7 @@ Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入�
 | 基金从名单中消失 | 保留原记录, 在摘要的 `missing_from_snapshot` 中列出 |
 | 非六位代码, 名称缺失, 成立日期无效 | 跳过该记录, 在 `skipped_records` 中列出原因; 已有资料保持原样 |
 
-同步覆盖 L(存续), D(终止), I(发行) 三种状态, 入库代码格式为六位数字加 `.OF`. 名单同步只写基础资料; 净值等数据和 iFinD 分类分别由对应命令更新.
+同步覆盖 L(存续), D(终止), I(发行) 三种状态, 入库代码格式为六位数字加 `.OF`. 名单同步只写基础资料; 净值等数据和天天基金分类分别由对应命令更新.
 
 ### 2. 更新数据
 
@@ -62,9 +62,9 @@ Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入�
 
 已同步名单时, 基础资料已刷新. 单独刷新基础资料可使用 `--datasets basic`.
 
-### iFinD 基金细分类
+### 天天基金分类
 
-分类用于页面的同类涨幅比较, 独立存入 `fund_category`:
+页面同类排名使用 `fund_category` 中来源为 `akshare_eastmoney` 的分类. 采集使用 AKShare 的 `fund_name_em()` 一次获取名单, 按六位代码匹配本地场外份额. 可使用相邻 AKShare 环境. 写库前请停止 FastAPI 和其他更新任务:
 
 ```powershell
 # 更新全部已入库基金的分类
@@ -74,13 +74,13 @@ Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入�
 .\.venv\Scripts\python.exe -m scripts.update_fund_categories --codes 000001 000003
 ```
 
-默认每次请求 20 只基金; `--batch-size` 可设为 1 至 100. 添加 `--snapshot-only` 时仅保存分类快照. `--run-dir` 可指定尚未存在的输出目录.
+添加 `--snapshot-only` 时仅保存快照. `--run-dir` 可指定尚未存在的输出目录. 已有 `code,category` 两列的完整天天基金名单可用 `--from-list 路径 --snapshot-date YYYY-MM-DD` 导入.
 
-分组采用 iFinD 的 `一级 / 二级` 投资类型, 同时保留原始三级分类. 每只基金使用最近采集的分类; 同日重跑更新同日记录. 一级或二级缺失时记录为空分组, 不沿用旧分类.
+分组保留天天基金原始类型标签. 每只基金使用该来源最新快照, 同日重跑更新同日记录. 名单未覆盖或类型缺失的基金保留空分组, 只算自身涨幅. 原 iFinD 分类仅作历史归档.
 
 ### iFinD 独立净值库
 
-只保存三种净值和获取时间, 默认文件为 `data/ifind_nav.duckdb`. 不写入 Tushare 库, 不采集基础资料, 分红, 经理, 资产或分类, 也不切换页面来源.
+默认文件 `data/ifind_nav.duckdb` 作为历史归档, 保存三种净值和获取时间. 此库用于离线核对. 以下保留原采集和核对命令, 其中在线采集需要可用的 iFinD 账号.
 
 ```powershell
 # 只建库, 不请求接口或读取凭证
@@ -110,7 +110,7 @@ Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入�
 
 `--refresh-days` 默认 `7`, 按自身最后数据日及之前六个自然日增量请求, 加 `--full-history` 复查整个区间. `--nav-state` 默认 `all`, 可与指定代码或批次组合使用. 单基金各段全部成功后提交, 失败保留该基金原数据并继续其他基金. 三种净值全空的占位行不入库, 不删除历史; 重取时刷新获取时间, 也计入更新数量.
 
-`--workers` 默认 `1`, 可选 `1` 至 `16`, 日常示例使用 `4`. 工作线程只取数和清洗, 主线程串行写库, 在途基金数限制为并发数的两倍. `--request-interval` 是所有线程共用的请求间隔, 默认 `0.15` 秒, 最小 `0.1` 秒. 鉴权和缓存加锁, 不会让所有网络请求串行等待. 接口频率说明见 [数据源](data-sources.md#页面配置与请求).
+`--workers` 默认 `1`, 可选 `1` 至 `16`, 示例使用 `4`. 工作线程只取数和清洗, 主线程串行写库, 在途基金数限制为并发数的两倍. `--request-interval` 是所有线程共用的请求间隔, 默认 `0.15` 秒, 最小 `0.1` 秒. 鉴权和缓存加锁, 不会让所有网络请求串行等待. 接口频率说明见 [数据源](data-sources.md#历史接口配置与请求).
 
 每个工作线程复用自己的 HTTP 连接, 整轮任务复用主线程写库连接, 避免逐次建连和重复检查表结构; 每只基金仍单独提交或回滚. 过程日志的 `fetch` 为取数及解析耗时, `write` 为写入耗时, 可据此判断耗时来源. 若主要等待接口响应, 可提高 `--workers` 至 `8`; 更短的请求间隔不会消除接口响应时间.
 
@@ -122,7 +122,7 @@ Tushare 和 iFinD 的配置见 [数据源](data-sources.md), 表结构与写入�
 
 ### 宽基指数行情
 
-基金分析图表中的宽基对比需要单独采集指数行情. 停止 Streamlit 后运行:
+基金分析图表中的宽基对比需要单独采集指数行情. 停止 FastAPI 后运行:
 
 ```powershell
 # 首次回填全部五个指数; 后续同一命令按各指数最新日期增量更新
@@ -256,7 +256,7 @@ ts_code
 | 手动添加 | `logs/fund_add/add_fund.log` | 批量添加: `logs/fund_add/add_funds_时间戳.json` |
 | 生成批次 | `logs/fund_add/add_fund.log` | `data/fund_batches/batch_时间戳.csv`, `logs/fund_add/fund_batch_时间戳.json` |
 | 名单快照 | 仅下载时为 `logs/fund_list/fund_list.log` | `data/fund_list/时间戳/` |
-| iFinD 分类 | 终端输出 | `data/fund_categories/时间戳/` 中的 `fund_categories.csv` 和 `summary.json` |
+| 天天基金分类 | 终端输出 | `data/fund_categories/时间戳/` 中的 `fund_categories.csv` 和 `summary.json` |
 | iFinD 净值 | `logs/database/ifind_nav.log` | `logs/database/ifind_nav_时间戳.json` |
 
 研究脚本日志放在 `logs/research/`, 公网演示记录放在 `logs/demo/`, 页面预览记录放在 `logs/previews/`. 中断检查报告放在 `logs/database/`.
@@ -311,7 +311,7 @@ AKShare 按基金获取净值及分红、拆分数据, 在原清单附上同日�
 .\.venv\Scripts\python.exe -m scripts.repair_nav --review data/nav_audit/reviews/复核结果.csv --apply
 ```
 
-修正以断点前的本地复权净值为基准, 使用 AKShare 区间收益修正跳变, 后续日期按同一比例接续. 复核一致或证据不足的记录保留原值. `--apply` 只更新 `fund_nav.adj_nav`, 写入前自动备份原值到 `data/nav_audit/backups/`. 省略 `--apply` 时只检查结果. 写库前按日常更新要求停止 Streamlit.
+修正以断点前的本地复权净值为基准, 使用 AKShare 区间收益修正跳变, 后续日期按同一比例接续. 复核一致或证据不足的记录保留原值. `--apply` 只更新 `fund_nav.adj_nav`, 写入前自动备份原值到 `data/nav_audit/backups/`. 省略 `--apply` 时只检查结果. 写库前按日常更新要求停止 FastAPI.
 
 AKShare 已核实的收益也用于补齐本地复权空值. 筛查会同时保留缺口后的第一笔净值, 用于核对补齐后的序列能否连续接回有效净值.
 

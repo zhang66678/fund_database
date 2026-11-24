@@ -59,8 +59,8 @@ export function PeerPanel({ data, error }: { data: PeerReturns | null; error: st
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                {data.category ? <><span className="font-medium text-foreground">{data.category}</span> · {data.category_source === "ifind" ? "iFinD" : data.category_source ?? "来源未提供"} {data.category_snapshot_date ?? "日期未提供"}</> :
-                  "暂无有效二级分类，仅展示基金涨幅。"}
+                {data.category ? <><span className="font-medium text-foreground">{data.category}</span> · {data.category_source === "akshare_eastmoney" ? "天天基金（AKShare）" : data.category_source ?? "来源未提供"} {data.category_snapshot_date ?? "日期未提供"}</> :
+                  "暂无天天基金分类，仅展示基金涨幅。"}
               </p>
             </div>
             <div role="region" aria-label="同类比较表" tabIndex={0} className="max-w-full overflow-auto rounded-md border">

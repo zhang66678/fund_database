@@ -19,8 +19,9 @@
 
 ## 2. 项目架构与环境
 
-**技术栈**：Python 3.14 + Tushare + DuckDB + Streamlit + Plotly（AKShare 仅用于异常数据复核）。  
-**依赖方向**：`app -> services -> database`，`etl -> api / database`。
+**技术栈**：Python 3.14、Tushare、DuckDB、FastAPI；前端使用 React、TypeScript、Vite、Tailwind CSS、shadcn/ui 与 ECharts。AKShare 用于异常净值复核和天天基金分类采集。
+
+**依赖方向**：`frontend -> web_api -> services -> database`，`etl -> api / database`。
 
 | 目录 | 职责 |
 | :--- | :--- |
@@ -28,14 +29,15 @@
 | `etl/` | 名单同步、取数清洗、数据审核、更新与历史修复 |
 | `database/` | 表结构、事务写入、Repository 查询 |
 | `services/` | 收益、回撤、绩效、同类比较、宽基指数比较 |
-| `app/` | Streamlit 页面、组件与 Plotly 图表 |
+| `web_api/` | FastAPI 只读接口和前端构建产物入口 |
+| `frontend/` | React 页面、组件与 ECharts 图表 |
 | `scripts/` | 命令行入口 |
 | `tests/` | 单元测试与回归测试 |
 
 **环境与安全红线**：
-* **运行环境**：Windows + PowerShell。主环境使用 `.\.venv\Scripts\python.exe`；AKShare 复核复用相邻环境 `..\akshare\.venv\Scripts\python.exe`（主项目 `requirements.txt` 不含 AKShare）。
-* **数据库**：主库为 `data/fund_database.duckdb`（配置见 `database/connection.py`）。写库前必须检查 Streamlit 或其他更新任务是否占用数据库，**同一时间仅允许一个任务写主库**。
-* **数据源现状**：iFinD 账号已到期，`data/ifind_nav.duckdb` 仅作历史归档；当前开发与日常采集统一按 **Tushare + AKShare** 方案处理。
+* **运行环境**：Windows + PowerShell。主环境使用 `.\.venv\Scripts\python.exe`；AKShare 复核与分类采集可复用相邻环境 `..\akshare\.venv\Scripts\python.exe`（主项目 `requirements.txt` 不含 AKShare）。
+* **数据库**：主库为 `data/fund_database.duckdb`（配置见 `database/connection.py`）。写库前停止 FastAPI 查询服务并检查是否有其他更新任务，**同一时间仅允许一个任务写主库**。
+* **数据源现状**：iFinD 账号已到期，净值库 `data/ifind_nav.duckdb` 和原分类快照仅作历史归档。日常采集使用 **Tushare + AKShare**，同类排名按天天基金原始类型分组。
 * **凭证安全**：禁止直接读取、打印或修改 `.env` 中的真实 Token/凭证；排查问题只输出 HTTP 状态、脱敏错误、条数和日期范围。
 
 ---
@@ -68,7 +70,7 @@
 | `etl/update_funds.py` | 更新编排（工作线程取数，主线程审核写库） |
 
 ### 3.2 前端页面与 UI 规范（后续可随时补充）
-* 风格定位：专业金融看板（参考 Stripe / 晨星），去除 Streamlit 原生 Demo 感。
+* 风格定位：专业金融看板（参考 Stripe / 晨星）。
 * 视觉规范：浅灰底色 + 纯白细边框卡片；金融语义色遵循**红涨绿跌**；数字与净值强制使用等宽字体（`tabular-nums`）。
 * 交互规范：顶部搜索区与主操作按钮同行；未选基金时使用引导式空状态，避免大面积空白坐标系。
 * 设计要求：前端ui设计不能是简单的文字堆积
@@ -82,8 +84,9 @@
 > 限速说明：Tushare 工作线程共享请求间隔（默认 `0.15s`，下限 `0.12s`）；AKShare 默认串行，支持 `--workers` 和 `--request-interval`。
 
 ```powershell
-# 1. 启动前端页面
-.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+# 1. 构建并启动前端页面（依赖安装和开发模式见 frontend/README.md）
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn web_api.main:app --host 127.0.0.1 --port 8000
 
 # 2. 同步名单（已有本地快照可加 --from-list）
 .\.venv\Scripts\python.exe -m scripts.sync_fund_list

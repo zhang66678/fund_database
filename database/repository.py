@@ -11,6 +11,7 @@ BASIC_COLUMNS = ["found_date", "fund_type", "benchmark"]
 MANAGER_COLUMNS = ["ann_date", "name", "begin_date", "end_date", "edu", "resume"]
 ASSET_COLUMNS = ["ann_date", "nav_date", "net_asset", "total_netasset"]
 DIVIDEND_COLUMNS = ["ann_date", "ex_date", "record_date", "pay_date", "div_cash", "div_proc"]
+PEER_CATEGORY_SOURCE = "akshare_eastmoney"
 INDEX_NAMES = {"000300.SH": "沪深300", "000905.SH": "中证500", "000852.SH": "中证1000",
                "000016.SH": "上证50", "399006.SZ": "创业板指"}
 
@@ -26,9 +27,8 @@ class FundRepository(Protocol):
         ...
 
     def get_peer_category(self, ts_code: str) -> pd.DataFrame:
-        """返回最新二级分类的 category, source, snapshot_date, 无匹配返回空表.
+        """返回最新分类的 category, source, snapshot_date, 无匹配返回空表.
 
-        附带 class_level1, class_level2, class_level3 原文, 分组固定使用一级/二级路径.
         未支持同类比较的来源抛出 ValueError, 不自动混用其他净值来源.
         """
         ...

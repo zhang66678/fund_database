@@ -119,7 +119,7 @@
 
 ## iFinD
 
-页面已接入 iFinD HTTP 查询，侧栏可切换来源。`ifind_test/` 仍是独立 SDK / HTTP 示例，正式页面不依赖测试脚本。已验证：
+iFinD 账号已到期，独立净值库和原分类快照保留为历史归档。当前同类排名采用 AKShare 采集的天天基金类型，采集方式见 [天天基金分类](etl.md#天天基金分类)。以下保留 iFinD 接口和字段的历史记录。此前已验证：
 
 - Python SDK 登录和 HTTP `refresh_token` 鉴权。
 - 基金资料、日期序列净值、历史净值、公告查询。
@@ -127,15 +127,15 @@
 
 运行方式和指标名见 [iFinD 示例](../ifind_test/README.md)，测试记录见 [TEST_RESULTS](../ifind_test/TEST_RESULTS.md)。
 
-### 页面配置与请求
+### 历史接口配置与请求
 
-项目根目录 `.env` 增加：
+使用 iFinD HTTP 采集工具时，项目根目录 `.env` 配置为：
 
 ```dotenv
 IFIND_REFRESH_TOKEN=你的refresh_token
 ```
 
-环境变量优先于 `.env`。页面 HTTP 模式不需要 `IFIND_USERNAME`、`IFIND_PASSWORD` 或 SDK；Refresh Token 获取方式见 [独立示例](../ifind_test/README.md)。修改凭证后重启页面服务。
+环境变量优先于 `.env`。HTTP 客户端不需要 `IFIND_USERNAME`、`IFIND_PASSWORD` 或 SDK。Refresh Token 获取方式见 [独立示例](../ifind_test/README.md)。
 
 `api/ifind_client.py` 使用 `get_access_token` 获取访问令牌，再请求 `basic_data_service`、`cmd_history_quotation` 和 `data_pool`。访问令牌仅保存在当前会话内存；不会调用刷新 Refresh Token 的接口。
 
@@ -157,17 +157,17 @@ HTTP 使用线程独立的 `requests.Session`, 同线程连续请求复用连接
 
 净值按最多 3 个自然年分段请求，日期为 `YYYY-MM-DD`，使用 `Interval:D,Fill:Blank`，保留缺失值。不写入现有数据库，也不构造公告日期；HTTP 历史净值返回的当前序列不提供原有 Tushare 公告版本档案。
 
-`api/ifind_nav.py` 统一净值请求和校验, 页面转换为浮点数计算, 独立采集流程按 Decimal 入库. `scripts.update_ifind_nav` 仅调用历史净值接口, 保存到独立的 `ifind_nav.duckdb`; 三种净值全空行跳过, 非空无效值或同日冲突拒绝该基金本轮写入. 此库用于两源抽样核对, 页面在线查询行为保持不变. 结构与获取时间见 [数据库说明](../database/README.md#ifind-净值专用库), 命令见 [数据流程](etl.md#ifind-独立净值库).
+`api/ifind_nav.py` 统一净值请求和校验, 在线适配器转换为浮点数计算, 独立采集流程按 Decimal 入库. `scripts.update_ifind_nav` 仅调用历史净值接口, 保存到独立的 `ifind_nav.duckdb`; 三种净值全空行跳过, 非空无效值或同日冲突拒绝该基金本轮写入. 此库用于两源抽样核对. 结构与获取时间见 [数据库说明](../database/README.md#ifind-净值专用库), 命令见 [数据流程](etl.md#ifind-独立净值库).
 
-基金代码沿用六位代码加 `.OF` 的场外基金约定，不合并份额类别。基金候选名单取自本地数据库，名单不代表 iFinD 可查询范围；单基金和对比页均可补充输入其他代码。
+基金代码沿用六位代码加 `.OF` 的场外基金约定，不合并份额类别。在线适配器的基金名单取自本地数据库，名单不代表 iFinD 可查询范围。
 
-页面基础资料卡尚未展示投资类型, 业绩比较基准暂未接入. 投资类型的分层分类由独立分类查询提供, 见下文. `ths_fund_type_fund` 是运作形式, 不能直接映射为投资类型.
+在线适配器的基础资料不包含投资类型和业绩比较基准. 投资类型的分层分类由独立分类查询提供, 见下文. `ths_fund_type_fund` 是运作形式, 不能直接映射为投资类型.
 
 ### 分红记录
 
-使用官方“基金分红”报表 `p04925`，通过 `data_pool` 请求。参数 `jjlb` 为完整基金代码，`sdate/edate` 为 `YYYYMMDD`，`dtype="2"` 按首次公告日期查询。从成立日期开始，按最多 3 个自然年分段读取，不受页面净值区间限制。
+使用官方“基金分红”报表 `p04925`，通过 `data_pool` 请求。参数 `jjlb` 为完整基金代码，`sdate/edate` 为 `YYYYMMDD`，`dtype="2"` 按首次公告日期查询。从成立日期开始，按最多 3 个自然年分段读取。
 
-| 返回字段 | 页面字段 / 含义 |
+| 返回字段 | 项目字段 / 含义 |
 | --- | --- |
 | `jydm` | 基金代码，用于核对返回归属 |
 | `p04925_f001` | `div_cash`，基金单位分红，按元/份展示 |
@@ -202,13 +202,13 @@ HTTP 使用线程独立的 `requests.Session`, 同线程连续请求复用连接
 | `ths_fatv_fund` | `[报告期YYYYMMDD]` → `total_asset`，基金资产总值 |
 | `ths_quarterly_report_dd_fund` | `[年份, 季度1..4]` → 季度报告披露日期 |
 
-资产报告期记为 `nav_date`，季度报告披露日期记为 `ann_date` 并在页面用原指标名称标注。缺失金额、日期保持缺失。`total_asset` 是总资产，不能映射为 Tushare 的 `total_netasset`（合计资产净值）；后者在 iFinD 返回中为空。当前按指标原始金额展示，单位与份额合并范围仍需独立核实。
+资产报告期记为 `nav_date`，季度报告披露日期记为 `ann_date`。缺失金额、日期保持缺失。`total_asset` 是总资产，不能映射为 Tushare 的 `total_netasset`（合计资产净值），后者在 iFinD 返回中为空。金额保留原始值，单位与份额合并范围仍需独立核实。
 
 上述指标通过 [同花顺官方 API 参考资料](https://quantapi.51ifind.com/ds_service_basic/skills/download/ifind-supercommand/ifind-data-api) 的指标搜索及参数字典核实；分红报表字段按官方超级命令的“基金专题 → 市场概况 → 基金分红”配置及 HTTP 返回 `outParams` 核实。[官方超级命令](https://quantapi.10jqka.com.cn/gwstatic/static/ds_web/super-command-web/index.html)
 
 2026-10-27 实测：`003349.OF` 返回 8 条分红、5 位历任经理及最新资产数据；`000001.OF` 返回 25 条分红、17 位历任经理及最新资产净值，其资产总值和季报披露日期未返回，页面保持缺失。此记录说明样本接口可用，不表示各基金数据完整性相同。
 
-绩效计算显式复用本地 SSE 日历及现有公式。日期未覆盖或样本不足时提示计算失败，仍可展示原始净值。两源复权方法尚需以分红样本进一步核对，不能要求原始复权数值或计算结果完全相同。页面交互见 [页面说明](../app/README.md#数据源模式)。
+绩效计算显式复用本地 SSE 日历及现有公式。日期未覆盖或样本不足时提示计算失败，仍可读取原始净值。两源复权方法尚需以分红样本进一步核对，不能要求原始复权数值或计算结果完全相同。
 
 ### 投资类型细分类
 
@@ -224,7 +224,7 @@ HTTP 使用线程独立的 `requests.Session`, 同线程连续请求复用连接
 - 一级或二级缺失时不参与同类排名, 不回退到其他层级或 Tushare 大类. 未返回的请求代码保存为空分类, 避免继续使用旧分类.
 - `ths_fund_type_fund` 是运作形式, 不用于排名. 本轮不接入 `ths_fund_invest_type_fund` 和 `ths_fund_thirdparty_type_fund`; 第三方分类参数 `100` 的具体体系未核实, 不据此推断分类口径.
 - 通过 `scripts.update_fund_categories` 按本地基金代码分批采集, 当前分类独立入库, 不覆盖 Tushare 基础资料. 不同基金可能在不同日期更新分类, 不宣称还原历史时点分类.
-- 同类收益使用本地 Tushare 复权净值计算, 不直接读取供应商官方平均收益或排名. iFinD 在线适配器可查询单基金分类, 暂未实现在线同类基金的批量净值比较.
+- iFinD 在线适配器保留单基金分类接口. 原分类快照已退出页面同类分组.
 - 本轮仅以模拟响应验证参数映射及处理逻辑, 未调用真实账号接口; 真实分类内容, 覆盖率和批量权限仍需在运行环境验证.
 
 ## 官方文档

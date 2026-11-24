@@ -67,7 +67,7 @@ def _calculate_period(item, left, right, prices, peers, has_category):
         return result
     result["fund_return"] = value
     if not has_category:
-        result["reason"] = "没有二级分类, 请先更新基金分类"
+        result["reason"] = "没有基金分类, 请先更新基金分类"
         return result
     if left not in peers.columns or right not in peers.columns:
         result["reason"] = "同类周期边界数据不足"

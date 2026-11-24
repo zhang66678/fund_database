@@ -99,7 +99,7 @@ def test_benchmark_disclosures_and_comparison_reuse_local_data(database):
         db.execute("""INSERT INTO index_daily VALUES ('000300.SH','2024-01-02',100),
                    ('000300.SH','2024-01-04',110),('000905.SH','2024-01-04',120)""")
         db.execute("""INSERT INTO fund_category (ts_code, source, snapshot_date, category)
-                   VALUES ('000001.OF','ifind','2024-01-05','混合型 / 偏股')""")
+                   VALUES ('000001.OF','akshare_eastmoney','2024-01-05','混合型-偏股')""")
         db.execute("""INSERT INTO fund_dividend (ts_code, ann_date, ex_date, div_cash, div_proc) VALUES
                    ('000001.OF','2024-01-19','2024-01-20',0.05,'实施'),
                    ('000001.OF','2024-01-18','2024-01-20',NULL,'预案')""")
@@ -117,7 +117,8 @@ def test_benchmark_disclosures_and_comparison_reuse_local_data(database):
         assert [point["cumulative_return"] for point in benchmark["points"]] == [0, None, pytest.approx(0.1)]
         assert "区间首日" in result["benchmark_errors"]["000905.SH"]
         assert result["peer_returns"]["as_of"] == "2024-01-05"
-        assert result["peer_returns"]["category"] == "混合型 / 偏股"
+        assert result["peer_returns"]["category"] == "混合型-偏股"
+        assert result["peer_returns"]["category_source"] == "akshare_eastmoney"
         details = result["details"]
         assert details["basic"]["found_date"] == "2020-01-01"
         assert [record["div_cash"] for record in details["dividends"]] == [0.05, None]

@@ -11,6 +11,7 @@ import pytest
 from api.ifind_categories import CATEGORY_FIELDS, fetch_categories
 from database.connection import connect
 from database.duckdb_repository import DuckDBFundRepository
+from database.repository import PEER_CATEGORY_SOURCE
 from database.schema import initialize
 from etl import fund_categories
 from services.fund_service import FundService
@@ -72,20 +73,19 @@ def test_category_snapshots_are_idempotent_and_missing_funds_do_not_use_old_cate
     with connect(path) as db:
         initialize(db)
         db.execute("INSERT INTO fund_basic(ts_code) VALUES ('000001.OF'), ('000002.OF')")
-    client = CategoryClient()
-    first = fund_categories.update_categories(client, tmp_path / "first", path, batch_size=1,
+    fund_list = pd.DataFrame({"code": ["000001", "000002"], "category": ["混合型-灵活", "混合型-偏股"]})
+    first = fund_categories.update_categories(fund_list, tmp_path / "first", path,
                                               snapshot_date=date(2026, 10, 30))
-    assert [call[1]["codes"] for call in client.calls] == ["000001.OF", "000002.OF"]
-    again = fund_categories.update_categories(client, tmp_path / "again", path, snapshot_date=date(2026, 10, 30))
+    again = fund_categories.update_categories(fund_list, tmp_path / "again", path, snapshot_date=date(2026, 10, 30))
     assert first["counts"]["inserted"] == 2
     assert again["counts"] == {"inserted": 0, "updated": 0, "unchanged": 2}
     repo = DuckDBFundRepository(path)
-    assert repo.get_peer_category("000001.OF").category.tolist() == ["混合型 / 灵活配置型"]
-    del client.values["000001.OF"]
-    fund_categories.update_categories(client, tmp_path / "same_day", path, codes=["000001"],
+    assert repo.get_peer_category("000001.OF").category.tolist() == ["混合型-灵活"]
+    reduced = fund_list.iloc[1:]
+    fund_categories.update_categories(reduced, tmp_path / "same_day", path, codes=["000001"],
                                       snapshot_date=date(2026, 10, 30))
     assert repo.get_peer_category("000001.OF").empty
-    fund_categories.update_categories(client, tmp_path / "new", path, codes=["000001"],
+    fund_categories.update_categories(reduced, tmp_path / "new", path, codes=["000001"],
                                       snapshot_date=date(2026, 11, 2))
     assert repo.get_peer_category("000001.OF").empty
     assert not repo.get_peer_category("000002.OF").empty
@@ -93,44 +93,38 @@ def test_category_snapshots_are_idempotent_and_missing_funds_do_not_use_old_cate
         assert db.execute("SELECT count(*) FROM fund_category").fetchone()[0] == 3
     # 快照模式在数据库文件不存在时仍可运行, 不创建数据库.
     missing = tmp_path / "missing.duckdb"
-    saved = fund_categories.update_categories(client, tmp_path / "snapshot", missing,
+    saved = fund_categories.update_categories(fund_list, tmp_path / "snapshot", missing,
                                               codes=["000002"], snapshot_only=True)
     assert saved["snapshot_only"] and not missing.exists()
 
 
-def test_failed_later_batch_does_not_write_partial_classifications(tmp_path):
+def test_conflicting_labels_do_not_write_partial_classifications(tmp_path):
     path = tmp_path / "failure.duckdb"
     with connect(path) as db:
         initialize(db)
         db.execute("INSERT INTO fund_basic(ts_code) VALUES ('000001.OF'), ('000002.OF')")
-    client = CategoryClient()
-    original = client.query
-
-    def query(endpoint, payload):
-        if payload["codes"] == "000002.OF":
-            raise ValueError("模拟接口失败")
-        return original(endpoint, payload)
-
-    client.query = query
-    with pytest.raises(ValueError, match="模拟接口失败"):
-        fund_categories.update_categories(client, tmp_path / "failed", path, batch_size=1)
+    fund_list = pd.DataFrame({"code": ["000001", "000002", "000002"],
+                              "category": ["混合型-灵活", "混合型-偏股", "股票型"]})
+    with pytest.raises(ValueError, match="分类冲突"):
+        fund_categories.update_categories(fund_list, tmp_path / "failed", path)
     with connect(path, read_only=True) as db:
         assert db.execute("SELECT count(*) FROM fund_category").fetchone()[0] == 0
     assert not (tmp_path / "failed").exists()
 
 
-def test_category_command_snapshot_mode_uses_ifind_without_database_write(tmp_path, monkeypatch):
+def test_category_command_can_import_local_list_without_database_write(tmp_path, monkeypatch):
     from scripts import update_fund_categories as command
 
-    client = CategoryClient()
-    monkeypatch.setattr(command, "IfindClient", lambda: client)
+    fund_list = tmp_path / "source.csv"
+    fund_list.write_text("code,category\n000001,混合型-灵活\n000002,混合型-偏股\n", encoding="utf-8-sig")
     folder = tmp_path / "snapshot"
     missing = tmp_path / "missing.duckdb"
     monkeypatch.setattr(sys, "argv", ["update_fund_categories", "--codes", "000001", "000002",
-                                    "--database", str(missing), "--run-dir", str(folder), "--snapshot-only"])
+                                    "--from-list", str(fund_list), "--database", str(missing),
+                                    "--run-dir", str(folder), "--snapshot-only"])
     assert command.main() == 0
     summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
-    assert summary["source"] == "ifind" and summary["classification_level"] == 2
+    assert summary["source"] == PEER_CATEGORY_SOURCE
     assert summary["requested_funds"] == summary["classified_funds"] == 2
     assert not missing.exists()
 
@@ -144,8 +138,8 @@ def peer_repository(tmp_path):
             code = f"{i:06}.OF"
             db.execute("INSERT INTO fund_basic(ts_code,name,status) VALUES (?,?,?)",
                        [code, f"样本{i}", "D" if i == 4 else "L"])
-            db.execute("INSERT INTO fund_category(ts_code,source,snapshot_date,category) VALUES (?, 'ifind', '2026-11-02', ?)",
-                       [code, "混合型 / 偏股混合型" if i == 7 else "混合型 / 灵活配置型"])
+            db.execute("INSERT INTO fund_category(ts_code,source,snapshot_date,category) VALUES (?, ?, '2026-11-02', ?)",
+                       [code, PEER_CATEGORY_SOURCE, "混合型-偏股" if i == 7 else "混合型-灵活"])
             starts = ["2023-10-30", "2025-10-30", "2025-12-31", "2026-04-30",
                       "2026-07-30", "2026-09-30", "2026-10-23"]
             if i == 6:
@@ -158,6 +152,9 @@ def peer_repository(tmp_path):
                        [code, price])
         # 最新公告缺值时不回退到旧版本, 第五只基金不能进入有效样本.
         db.execute("INSERT INTO fund_nav(ts_code,nav_date,ann_date,adj_nav) VALUES ('000005.OF','2026-10-30','2026-10-31',NULL)")
+        db.execute("""INSERT INTO fund_category(ts_code,source,snapshot_date,category) VALUES
+                   ('000001.OF','ifind','2026-11-03','历史分类'),
+                   ('000007.OF','ifind','2026-11-03','混合型-灵活')""")
     return DuckDBFundRepository(path)
 
 
@@ -173,8 +170,8 @@ def test_returns_use_subcategory_common_dates_latest_versions_and_single_batch(p
     result = FundService(peer_repository).get_peer_returns("000001", date(2026, 11, 2))
     assert len(calls) == 1
     assert result["as_of"] == "2026-10-30"
-    assert result["category"] == "混合型 / 灵活配置型"
-    assert result["category_source"] == "ifind"
+    assert result["category"] == "混合型-灵活"
+    assert result["category_source"] == PEER_CATEGORY_SOURCE
     assert result["category_snapshot_date"] == "2026-11-02"
     groups = result["groups"]
     assert [len(groups[key]) for key in ("stages", "quarters", "years")] == [7, 8, 8]
@@ -202,10 +199,10 @@ def test_small_samples_missing_classification_and_invalid_prices_preserve_reason
     assert (item["rank"], item["sample_count"]) == (2, 2)
     assert item["quartile"] is None and "不足四只" in item["reason"]
     with connect(path) as db:
-        db.execute("DELETE FROM fund_category")
+        db.execute("DELETE FROM fund_category WHERE source = ?", [PEER_CATEGORY_SOURCE])
     item = service.get_peer_returns("000001", date(2026, 11, 2))["groups"]["stages"][0]
     assert item["fund_return"] == pytest.approx(0.1)
-    assert item["rank"] is None and "二级分类" in item["reason"]
+    assert item["rank"] is None and "没有基金分类" in item["reason"]
     with connect(path) as db:
         db.execute("UPDATE fund_nav SET adj_nav=0 WHERE ts_code='000001.OF' AND nav_date='2026-10-30'")
     item = service.get_peer_returns("000001", date(2026, 11, 2))["groups"]["stages"][0]

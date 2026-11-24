@@ -4,12 +4,12 @@
 
 - Windows + PowerShell。
 - Python 3.14，项目内使用 `.venv`。
-- 依赖见 `requirements.txt`。
+- Python 依赖见 `requirements.txt` 和 `web_api/requirements-dev.txt`，前端见 [前端说明](../frontend/README.md)。
 - 命令统一使用 `.\.venv\Scripts\python.exe`，不依赖终端是否已激活虚拟环境。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r web_api/requirements-dev.txt
 .\.venv\Scripts\python.exe -m pip check
 ```
 
@@ -23,7 +23,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest tests/test_database_import.py -q
 .\.venv\Scripts\python.exe -m pytest tests/test_update_funds.py -q
 .\.venv\Scripts\python.exe -m pytest tests/test_fund_metrics.py -q
-.\.venv\Scripts\python.exe -m pytest tests/test_streamlit_app.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_web_api.py -q
 ```
 
 测试覆盖重点：
@@ -40,14 +40,15 @@ python -m venv .venv
 | `test_ifind_nav_store.py` | iFinD 净值专用库, 精确值, 增量, 失败隔离及两源核对 |
 | `test_fund_service.py` | 代码规范化、区间查询、空结果、对比与回撤 |
 | `test_fund_metrics.py` | 七项指标手算、零风险、缺口处理 |
-| `test_streamlit_app.py` | 查询、筛选、会话状态、对比页、错误反馈 |
+| `test_web_api.py` | 只读查询、分析与对比接口、缺失处理 |
+| `frontend/tests/navigation.py` | 导航、查询状态、区间与无净值展示 |
 | `test_csv_repository.py` | CSV 查询契约与版本选择 |
 
 原则：
 
 - 一个测试只验证一个行为；重复场景用参数化合并。
 - 测试行为边界和回归点，不为实现细节写测试。
-- 页面测试使用临时 DuckDB，不依赖真实数据或网络。
+- API 测试使用临时 DuckDB，浏览器测试使用模拟接口。
 - 删除功能时同步删除对应测试，不保留“以后可能用”的测试。
 
 ## 代码约定
@@ -70,7 +71,7 @@ python -m venv .venv
 
 ## 维护原则
 
-1. **依赖单向**：`app -> services -> database`，`etl -> api/database`，不出现反向依赖。
+1. **依赖单向**：`frontend -> web_api -> services -> database`，`etl -> api/database`，不出现反向依赖。
 2. **单一事实来源**：同一规则只写一处，其他文档链接过去。
 3. **够用即可**：不为一个用例引入框架、基类或抽象层。
 4. **重复第三次再抽象**：涉及口径的重复（代码格式、日历、净值版本）第一次就统一。
@@ -86,8 +87,6 @@ python -m venv .venv
 - `etl/import_snapshot.py` 中的 `normalize` 被添加和更新流程共用，建议移到 `etl/normalize.py`。
 - `services/fund_service.py` 与 `services/fund_metrics.py` 各有一份日历校验逻辑。
 - `etl/update_funds.py` 的 `update_funds` 约 126 行，可拆出日历更新和基础资料/净值更新。
-- `app/components.py` 约 390 行，可按筛选、图表、资料拆成少数几个模块。
-- CSV 对照模式是否长期保留需要明确决定；删除后可减少一个 Repository、一组环境变量和一批测试。
 
 ## Git
 
