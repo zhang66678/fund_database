@@ -2,7 +2,6 @@
 
 import argparse
 from datetime import date, datetime
-from importlib.util import find_spec
 from pathlib import Path
 import re
 import subprocess
@@ -48,7 +47,7 @@ def _review(path, codes, start, end, *, workers=1, request_interval=0.11):
     except ModuleNotFoundError as exc:
         if exc.name != "akshare":
             raise
-        raise ValueError("复核需要使用安装了 AKShare 的 Python 环境") from exc
+        raise ValueError("当前 Python 缺少 AKShare, 请用项目 .venv 安装 requirements.txt") from exc
     akshare.set_timeout((10, 30))
 
     def show_progress(completed, total):
@@ -91,11 +90,8 @@ def main():
         if output.exists():
             raise ValueError(f"输出已存在: {output}")
         database = args.database or root / "data/fund_database.duckdb"
-        if args.apply:
-            venv_python = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
-            writer_python = Path(sys.executable) if find_spec("duckdb") else root / ".venv" / venv_python
-            if not writer_python.is_file() or not database.is_file():
-                raise ValueError("请检查项目 .venv 和要写入的 DuckDB 文件")
+        if args.apply and not database.is_file():
+            raise ValueError("要写入的 DuckDB 文件不存在")
         codes = _codes(args)
         if args.review:
             frame = _review(args.review, codes, args.start_date, args.end_date,
@@ -117,7 +113,7 @@ def main():
                      float_format="%.10g")
         print(output, flush=True)
         if args.apply:
-            updated = subprocess.run([str(writer_python), "-X", "utf8", "-m", "scripts.repair_nav",
+            updated = subprocess.run([sys.executable, "-X", "utf8", "-m", "scripts.repair_nav",
                                       "--review", str(output.resolve()), "--database", str(database.resolve()), "--apply"],
                                      cwd=root)
             if updated.returncode:

@@ -59,7 +59,7 @@
 
 ### 天天基金分类
 
-页面同类排名使用 `fund_category` 中来源为 `akshare_eastmoney` 的分类. 采集使用 AKShare 的 `fund_name_em()` 一次获取名单, 按六位代码匹配本地场外份额. 可使用相邻 AKShare 环境. 写库前请停止 FastAPI 和其他更新任务:
+页面同类排名使用 `fund_category` 中来源为 `akshare_eastmoney` 的分类. 项目 `.venv` 中的 AKShare 通过 `fund_name_em()` 一次获取名单, 按六位代码匹配本地场外份额. 写库前请停止 FastAPI 和其他更新任务:
 
 ```powershell
 # 更新全部已入库基金的分类
@@ -235,6 +235,8 @@ ts_code
 
 ## 净值异常筛查与复核
 
+筛查、AKShare 复核和写库均使用本项目 `.venv`. 若尚未同步依赖, 先运行 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+
 ```powershell
 # 本地只读筛查全库, 或指定基金和日期区间
 .\.venv\Scripts\python.exe -m scripts.audit_nav
@@ -242,7 +244,7 @@ ts_code
 
 # 复核整份异常清单, 同一轮修正能确认的复权跳变
 $list = "data/nav_audit/scans/候选清单.csv"
-..\akshare\.venv\Scripts\python.exe -m scripts.audit_nav --review $list --workers 8 --apply
+.\.venv\Scripts\python.exe -m scripts.audit_nav --review $list --workers 8 --apply
 ```
 
 筛查按净值日取最新公告. 默认标出两种净值涨幅相差 2 个百分点以上、任一涨幅绝对值达到 20%、单位或复权净值无效的记录. 全历史范围也标出完全没有净值的基金. 可按需设置 `--gap-pp` 和 `--move-pct`. 同日集中出现的大幅偏离排在前面. `gap_days` 表示前后两笔净值的自然日间隔.
@@ -287,7 +289,7 @@ $fundUpdateEnd = Get-Date -Format yyyy-MM-dd
 
 暂缓复核、接口失败、数值冲突或依据不足时, 从异常日起的净值暂不写入, 更新状态为 `partial` (CLI 退出码 1). 待复核 CSV 在第一轮结束时生成, 字段 `ts_code` 可直接传给 `--file`.
 
-结果记录在原有更新摘要各基金的 `nav_audit` 中, 包含缺失日、补齐日、修正日及未解决原因. AKShare 没有提供公告日期, 新补净值日使用净值日期作为 `ann_date` 存储键, 可由 `filled_dates` 追溯. Tushare 已有记录沿用原公告日期. 相邻 `akshare` 虚拟环境可复用, 也可直接在项目环境安装 AKShare.
+结果记录在原有更新摘要各基金的 `nav_audit` 中, 包含缺失日、补齐日、修正日及未解决原因. AKShare 没有提供公告日期, 新补净值日使用净值日期作为 `ann_date` 存储键, 可由 `filled_dates` 追溯. Tushare 已有记录沿用原公告日期.
 
 ## 其他操作
 

@@ -2,7 +2,6 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 import importlib.util
 import json
 import logging
@@ -23,12 +22,10 @@ PRECISION = Decimal("0.0000000001")
 
 
 def fetch_reference(code, day):
-    python = (Path(sys.executable) if importlib.util.find_spec("akshare") is not None
-              else ROOT.parent / "akshare/.venv/Scripts/python.exe")
-    if not python.is_file():
-        raise ValueError("请安装 AKShare 或保留相邻 akshare 项目的虚拟环境")
+    if importlib.util.find_spec("akshare") is None:
+        raise ValueError("当前 Python 缺少 AKShare, 请用项目 .venv 安装 requirements.txt")
     try:
-        result = subprocess.run([str(python), "-X", "utf8", "-m", "api.akshare_nav", code, str(day)], cwd=ROOT,
+        result = subprocess.run([sys.executable, "-X", "utf8", "-m", "api.akshare_nav", code, str(day)], cwd=ROOT,
                                 capture_output=True, encoding="utf-8", timeout=180)
     except subprocess.TimeoutExpired:
         raise ValueError("AKShare 单只基金复核超过 180 秒") from None

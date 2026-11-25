@@ -35,7 +35,7 @@
 | `tests/` | 单元测试与回归测试 |
 
 **环境与安全红线**：
-* **运行环境**：Windows + PowerShell。主环境使用 `.\.venv\Scripts\python.exe`；AKShare 复核与分类采集可复用相邻环境 `..\akshare\.venv\Scripts\python.exe`（主项目 `requirements.txt` 不含 AKShare）。
+* **运行环境**：Windows + PowerShell。统一使用项目的 `.\.venv\Scripts\python.exe`，包括 AKShare 复核和分类采集。依赖由 `requirements.txt` 安装。
 * **数据库**：主库为 `data/fund_database.duckdb`（配置见 `database/connection.py`）。写库前停止 FastAPI 查询服务并检查是否有其他更新任务，**同一时间仅允许一个任务写主库**。
 * **数据源现状**：iFinD 账号已到期，净值库 `data/ifind_nav.duckdb` 和原分类快照仅作历史归档。日常采集使用 **Tushare + AKShare**，同类排名按天天基金原始类型分组。
 * **凭证安全**：禁止直接读取、打印或修改 `.env` 中的真实 Token/凭证；排查问题只输出 HTTP 状态、脱敏错误、条数和日期范围。
@@ -102,7 +102,7 @@ npm.cmd --prefix frontend run build
 .\.venv\Scripts\python.exe -m scripts.audit_nav
 
 # 6. AKShare 复核并修库（--apply 控制是否写库）
-..\akshare\.venv\Scripts\python.exe -m scripts.audit_nav --review "data/nav_audit/scans/筛查清单.csv" --workers 8 --request-interval 0.11 --apply
+.\.venv\Scripts\python.exe -m scripts.audit_nav --review "data/nav_audit/scans/筛查清单.csv" --workers 8 --request-interval 0.11 --apply
 
 # 7. 直接用已有复核结果入库
 .\.venv\Scripts\python.exe -m scripts.repair_nav --review "data/nav_audit/reviews/复核结果.csv" --apply

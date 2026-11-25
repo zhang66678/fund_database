@@ -134,7 +134,7 @@ def rebuild_nav(client, code, start, end):
 
 
 if __name__ == "__main__":
-    # 独立环境只依赖 AKShare, 向调用进程返回 CSV.
+    # 向修正命令返回核对后的完整序列.
     import sys
     import akshare
 

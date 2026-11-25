@@ -20,7 +20,6 @@ from etl.add_funds import _normalize_code
 from etl.batch_nav_repair import repair_review
 from etl.extract import fetch_series
 from etl.import_snapshot import normalize
-from etl.nav_reconcile import rebuild_nav
 
 
 def _price(value):
@@ -81,16 +80,10 @@ def _tushare_candidate(raw, base, code):
         "ts_code", "nav_date", "unit_nav", "reference_adj_nav", "source"]]
 
 
-def _akshare_candidate(python, code, start, end):
-    if python is None and importlib.util.find_spec("akshare") is not None:
-        import akshare
-
-        akshare.set_timeout((10, 30))
-        return rebuild_nav(akshare, code, start, end)
-    python = (python or ROOT.parent / "akshare/.venv/Scripts/python.exe").resolve()
-    if not python.is_file():
-        raise ValueError("请安装 AKShare, 或用 --akshare-python 指定已安装的 Python")
-    process = subprocess.run([str(python), "-X", "utf8", "-m", "etl.nav_reconcile", code, str(start), str(end)],
+def _akshare_candidate(code, start, end):
+    if importlib.util.find_spec("akshare") is None:
+        raise ValueError("当前 Python 缺少 AKShare, 请用项目 .venv 安装 requirements.txt")
+    process = subprocess.run([sys.executable, "-X", "utf8", "-m", "etl.nav_reconcile", code, str(start), str(end)],
                              cwd=ROOT, capture_output=True, encoding="utf-8", timeout=180)
     if process.returncode:
         details = process.stderr.strip().splitlines()
@@ -98,7 +91,7 @@ def _akshare_candidate(python, code, start, end):
     return pd.read_csv(StringIO(process.stdout), dtype=str, keep_default_na=False)
 
 
-def _prepare(database, code, end, python):
+def _prepare(database, code, end):
     with connect(database, read_only=True) as db:
         fund = db.execute("SELECT found_date, fund_type FROM fund_basic WHERE ts_code = ?", [code]).fetchone()
         base = current_nav(db, code)
@@ -112,7 +105,7 @@ def _prepare(database, code, end, python):
         return _tushare_candidate(raw, base, code)
     except (FetchError, ValueError, InvalidOperation) as exc:
         print(f"Tushare 复查未通过, 转向 AKShare: {exc}", flush=True)
-    frame = _akshare_candidate(python, code, start, end)
+    frame = _akshare_candidate(code, start, end)
     validate_series(base, _series(frame, code)[0])
     return frame
 
@@ -126,7 +119,6 @@ def main():
     parser.add_argument("--file", type=Path, help="已人工核对的完整修正 CSV")
     parser.add_argument("--apply", action="store_true", help="备份原值并写入 fund_nav")
     parser.add_argument("--end-date", type=date.fromisoformat, default=date.today())
-    parser.add_argument("--akshare-python", type=Path)
     parser.add_argument("--output", type=Path, help="取数阶段输出候选 CSV")
     args = parser.parse_args()
     if args.file and not args.code:
@@ -161,7 +153,7 @@ def main():
             path = args.output or ROOT / "data/nav_audit/repairs" / f"repair_{code}_{datetime.now():%Y%m%d_%H%M%S_%f}.csv"
             if path.exists():
                 raise ValueError(f"候选文件已存在: {path}")
-            frame = _prepare(args.database, code, args.end_date, args.akshare_python)
+            frame = _prepare(args.database, code, args.end_date)
             rows, source = _series(frame, code)
             path.parent.mkdir(parents=True, exist_ok=True)
             frame.to_csv(path, index=False, encoding="utf-8-sig", mode="x", float_format="%.10f")

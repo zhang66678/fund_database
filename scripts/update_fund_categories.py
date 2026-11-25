@@ -17,16 +17,15 @@ from etl.fund_categories import update_categories
 
 
 def _fetch_list():
-    python = Path(sys.executable) if find_spec("akshare") else ROOT.parent / "akshare/.venv/Scripts/python.exe"
-    if not python.is_file():
-        raise ValueError("请安装 AKShare 或保留相邻 akshare 项目的虚拟环境")
+    if find_spec("akshare") is None:
+        raise ValueError("当前 Python 缺少 AKShare, 请用项目 .venv 安装 requirements.txt")
     command = """
 import akshare as ak
 ak.set_timeout((10, 30))
 frame = ak.fund_name_em()[['基金代码', '基金类型']]
 print(frame.set_axis(['code', 'category'], axis=1).to_csv(index=False), end='')
 """
-    result = subprocess.run([str(python), "-X", "utf8", "-c", command], capture_output=True,
+    result = subprocess.run([sys.executable, "-X", "utf8", "-c", command], capture_output=True,
                             encoding="utf-8", timeout=90)
     if result.returncode:
         raise ValueError("无法通过 AKShare 读取天天基金名单")
