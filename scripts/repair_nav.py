@@ -1,6 +1,7 @@
 """优先复查 Tushare, 必要时用 AKShare 生成候选修正, 审核后显式入库."""
 
 import argparse
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import importlib.util
@@ -133,7 +134,12 @@ def main():
             action = "已写入原表" if args.apply else "待写入原表"
             print(f"{action} {funds} 只基金, {count} 条复权净值")
             if skipped:
-                print(f"暂缓 {len(skipped)} 只基金, 前 5 项: {list(skipped.items())[:5]}")
+                print(f"含暂缓区间 {len(skipped)} 只基金, 原因: {dict(Counter(skipped.values()))}")
+                pending_path = args.database.parent / "nav_audit/repairs" / f"repair_pending_{datetime.now():%Y%m%d_%H%M%S_%f}.csv"
+                pending_path.parent.mkdir(parents=True, exist_ok=True)
+                pd.DataFrame(skipped.items(), columns=["ts_code", "reason"]).to_csv(
+                    pending_path, index=False, encoding="utf-8-sig", mode="x")
+                print(f"暂缓明细 {pending_path}")
             if backup:
                 print(f"原值备份 {backup}")
             return 0

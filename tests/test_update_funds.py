@@ -19,6 +19,7 @@ from api.tushare_client import FetchError
 def isolate_nav_audit(monkeypatch):
     # 本文件验证原有更新流程, 写入前审核由 test_nav_update_audit 覆盖.
     monkeypatch.setattr("etl.update_funds.audit_update", lambda connection, prepared, **kwargs: iter(()))
+    monkeypatch.setattr("etl.update_funds.review_dividends", lambda *args: (None, "offline test"))
 
 
 @pytest.mark.parametrize("workers", [1, 3])
@@ -111,7 +112,7 @@ def test_dividend_failure_preserves_other_data(tmp_path, failure, workers):
     assert result["status"] == "partial"
     assert [r["status"] for r in result["funds"]] == ["partial", "ok"]
     failed = result["funds"][0]
-    assert failed["details"]["fund_dividend"]["status"] == "failed"
+    assert failed["details"]["fund_dividend"]["status"] == "partial"
     assert failed["details"]["fund_dividend"]["error"]
     if failure == "normalize":
         assert "'ex_date': 1" in failed["details"]["fund_dividend"]["error"]

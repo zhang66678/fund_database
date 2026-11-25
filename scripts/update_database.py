@@ -53,7 +53,8 @@ def main() -> int:
         if args.csv_path is not None:
             summary["source_file"] = str(args.csv_path)
         path = log_dir / f"database_update_{datetime.now():%Y%m%d_%H%M%S}.json"
-        deferred = [record["code"] for record in summary["funds"] if record.get("nav_audit", {}).get("akshare_deferred")]
+        deferred = [record["code"] for record in summary["funds"] if any(
+            record.get(kind, {}).get("akshare_deferred") for kind in ("nav_audit", "dividend_audit"))]
         if deferred:
             batch = path.with_name(f"{path.stem}_akshare_pending.csv")
             with batch.open("w", encoding="utf-8-sig", newline="") as output:

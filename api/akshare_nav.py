@@ -1,6 +1,7 @@
 """读取 AKShare 场外基金净值及分红折算记录."""
 
 from math import isfinite
+from decimal import Decimal
 import re
 
 import pandas as pd
@@ -25,7 +26,7 @@ def _nav_values(frame, column):
     return pd.Series(values.to_numpy(dtype=float), index=dates).dropna().sort_index()
 
 
-def _dividends(frame):
+def _dividend_amounts(frame):
     if frame.empty:
         return {}
     columns = [name for name in frame if re.fullmatch(r"每(?:\d+)?份分红", name)]
@@ -41,8 +42,12 @@ def _dividends(frame):
         shares = int(match[1] or 1)
         if header_shares != shares:
             raise ValueError(f"{day} 的分红单位与表头不一致")
-        cash[day] = float(match[2]) / shares
+        cash[day] = Decimal(match[2]) / shares
     return cash
+
+
+def _dividends(frame):
+    return {day: float(amount) for day, amount in _dividend_amounts(frame).items()}
 
 
 def fetch_nav(client, code, *, before_request=None, required_date=None):

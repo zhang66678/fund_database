@@ -3,12 +3,46 @@ from decimal import Decimal
 import sys
 
 import pandas as pd
+import pytest
 
 from database.connection import connect
 from database.schema import initialize
 from etl.batch_nav_repair import repair_review
 from etl.nav_reconcile import _check_interval
 from scripts import audit_nav
+
+
+@pytest.mark.parametrize("overlaps", [False, True])
+def test_verified_prefix_stops_before_unresolved_interval(tmp_path, overlaps):
+    code = "000001.OF"
+    days = [date(2026, 6, value) for value in range(1, 6)]
+    units = [Decimal(value) for value in ("1", "1.01", "1.02", "1.03", "1.04")]
+    old = [Decimal(value) for value in ("2", "2.02", "5.1", "5.15", "8")]
+    path = tmp_path / "funds.duckdb"
+    with connect(path) as db:
+        initialize(db)
+        db.executemany("""INSERT INTO fund_nav(ts_code,nav_date,ann_date,unit_nav,accum_nav,adj_nav)
+                          VALUES (?,?,?,?,?,?)""",
+                       [(code, day, day, unit, unit, adj) for day, unit, adj in zip(days, units, old)])
+    ratio = (units[2] / units[1] - 1) * 100
+    rows = [dict(ts_code=code, nav_date=days[2], ann_date=days[2], prev_date=days[1],
+                 unit_nav=units[2], prev_unit_nav=units[1], adj_nav=old[2], prev_adj_nav=old[1],
+                 akshare_unit_nav=units[2], akshare_prev_unit_nav=units[1],
+                 akshare_accum_nav=units[2], akshare_prev_accum_nav=units[1],
+                 reference_move_pct=ratio, reinvestment_move_pct=ratio, review_status="adj_return_discrepancy"),
+            dict(ts_code=code, nav_date=days[4], prev_date=days[1] if overlaps else days[3],
+                 review_status="dividend_data_conflict")]
+    review = tmp_path / "review.csv"
+    pd.DataFrame(rows).to_csv(review, index=False)
+    result = repair_review(path, review, apply=True)
+    assert result[:2] == ((0, 0) if overlaps else (2, 1))
+    assert code in result[3]
+    with connect(path, read_only=True) as db:
+        actual = [r[0] for r in db.execute("SELECT adj_nav FROM fund_nav ORDER BY nav_date").fetchall()]
+    assert actual == (old if overlaps else [old[0], old[1], units[2] * 2, units[3] * 2, old[4]])
+    if result[2]:
+        assert len(pd.read_csv(result[2])) == 2
+    assert repair_review(path, review, apply=True)[:3] == (0, 0, None)
 
 
 def test_review_and_apply_corrects_only_verified_breaks(tmp_path, monkeypatch):

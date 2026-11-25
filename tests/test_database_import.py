@@ -13,6 +13,43 @@ from database.writer import write_batch
 from etl.import_snapshot import FILES, import_snapshot, normalize
 
 
+def test_dividend_complementary_rows_merge_without_merging_announcements(tmp_path):
+    from datetime import date
+
+    row = dict(ts_code="003816.OF", ann_date="20251226", ex_date="20251230", div_proc="实施",
+               record_date="20251230", div_cash="1.3871", account_date="20251231")
+    raw = pd.DataFrame([
+        row, row,
+        {**row, "div_cash": "1.387100", "net_ex_date": "20251230", "account_date": None},
+        {**row, "ann_date": "20251227", "div_cash": "1.4"},
+    ], columns=list(TABLES["fund_dividend"]["columns"]))
+    frame, duplicates = normalize("fund_dividend", raw)
+    assert duplicates == 2
+    assert len(frame) == 2
+    with connect(tmp_path / "dividends.duckdb") as db:
+        initialize(db)
+        assert write_batch(db, {"fund_dividend": frame})["fund_dividend"]["inserted"] == 2
+        assert db.execute("SELECT net_ex_date,account_date,div_cash,pay_date FROM fund_dividend "
+                          "WHERE ann_date='2025-12-26'").fetchone() == (
+            date(2025, 12, 30), date(2025, 12, 31), Decimal("1.3871000000"), None)
+        assert write_batch(db, {"fund_dividend": frame})["fund_dividend"]["unchanged"] == 2
+
+
+@pytest.mark.parametrize("field,first,second", [
+    ("div_cash", "0", "1.3871"),
+    ("record_date", "20251229", "20251230"),
+    ("pay_date", "20251230", "20251231"),
+    ("net_ex_date", "20251230", "20251231"),
+    ("account_date", "20251230", "20251231"),
+])
+def test_dividend_conflicting_nonempty_values_are_rejected(field, first, second):
+    row = dict(ts_code="003816.OF", ann_date="20251226", ex_date="20251230", div_proc="实施")
+    raw = pd.DataFrame([{**row, field: first}, {**row, field: second}],
+                       columns=list(TABLES["fund_dividend"]["columns"]))
+    with pytest.raises(ValueError, match="conflicting primary key values"):
+        normalize("fund_dividend", raw)
+
+
 def test_import_is_idempotent_and_atomic(tmp_path):
     rows = {
         "fund_basic": {"ts_code": "000001.OF", "name": "测试基金"},

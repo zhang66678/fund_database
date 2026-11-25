@@ -43,6 +43,8 @@ def _fetch_details(source, code, found, last_asset, end, refresh_days,
         try:
             if table == "fund_dividend":
                 raw = paged(source, "fund_div", DIV_FIELDS, ts_code=code)
+                raw.attrs["audit_dir"] = str(rejected_dir)
+                frames["_dividend_raw"] = raw
             elif table == "fund_manager":
                 raw = paged(source, "fund_manager", MANAGER_FIELDS, ts_code=code)
             else:

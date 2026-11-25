@@ -33,6 +33,14 @@ def normalize(table: str, source: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     if missing.any():
         raise ValueError(f"{table}: missing primary key values: {missing[missing.gt(0)].to_dict()}")
     conflicts = frame.duplicated(list(spec["key"]), keep=False)
+    if table == "fund_dividend" and conflicts.any():
+        # 同一披露的非空字段必须一致, 才能合并缺项互补的接口记录.
+        groups = frame.groupby(list(spec["key"]), sort=False, dropna=False)
+        if groups.nunique(dropna=True).le(1).all().all():
+            merged = groups.first().reset_index().loc[:, list(spec["columns"])]
+            duplicates += len(frame) - len(merged)
+            frame = merged
+            conflicts = frame.duplicated(list(spec["key"]), keep=False)
     if conflicts.any():
         raise ValueError(f"{table}: conflicting primary key values: {int(conflicts.sum())} rows")
     return frame, duplicates

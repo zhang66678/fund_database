@@ -60,15 +60,27 @@ def _checked_returns(group, history):
 def _changes(code, group, history):
     returns = _checked_returns(group, history)
     if not returns:
-        return []
+        return [], None
     first = min(returns)
-    unresolved = group.loc[~group.review_status.isin([DISCREPANCY, CONSISTENT, MISSING_RETURN]), "nav_date"]
-    if unresolved.eq("").any() or unresolved.ge(first.isoformat()).any():
-        raise ValueError("受影响区间还有未解决的异常")
+    unresolved = group.loc[~group.review_status.isin([DISCREPANCY, CONSISTENT, MISSING_RETURN])]
+    if unresolved.nav_date.eq("").any():
+        raise ValueError("存在无法定位日期的未解决异常")
+    unresolved = unresolved.loc[unresolved.nav_date.ge(first.isoformat())]
+    stop, pending = None, None
+    if not unresolved.empty:
+        # 异常区间的起点仍有效, 后续未知区间保留原值并报告.
+        if unresolved.prev_date.eq("").any():
+            raise ValueError("未解决异常缺少前一净值日")
+        stop = min(date.fromisoformat(value) for value in unresolved.prev_date)
+        if stop < first:
+            raise ValueError("首个待修日期处于未解决异常区间")
+        pending = f"仅修复至 {stop}, 后续存在未解决异常"
     changes = []
     scale = Decimal(1)
     previous = None
     for day, unit, _, adj, is_open, ann_date in history:
+        if stop is not None and day > stop:
+            break
         if day < first:
             previous = adj
             continue
@@ -92,7 +104,7 @@ def _changes(code, group, history):
         if adjusted != adj:
             changes.append((code, day, ann_date, unit, adj, adjusted, "akshare_return_check"))
         previous = adjusted
-    return changes
+    return changes, pending
 
 
 def repair_review(database, path, *, apply=False):
@@ -113,7 +125,10 @@ def repair_review(database, path, *, apply=False):
             db.execute("BEGIN TRANSACTION")
         for code, group in review.loc[review.ts_code.isin(affected)].groupby("ts_code", sort=False):
             try:
-                changes.extend(_changes(code, group, latest_nav(db, code)))
+                verified, pending = _changes(code, group, latest_nav(db, code))
+                changes.extend(verified)
+                if pending:
+                    skipped[code] = pending
             except (ValueError, ArithmeticError) as exc:
                 skipped[code] = str(exc)
         if apply and changes:

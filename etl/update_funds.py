@@ -14,6 +14,7 @@ from database.schema import initialize
 from database.writer import calendar_last_date, update_targets, write_batch
 from etl.import_snapshot import normalize
 from etl.nav_update_audit import audit_update, review_reference
+from etl.dividend_update_audit import audit_dividends, review_dividends
 from etl.update_fund_data import fetch_fund_update, save_fund_update
 from etl.update_scope import NAV_STATES, REFRESH_DAYS, fetch_updates
 
@@ -46,25 +47,32 @@ def _save_results(connection, results, *, end, source, calendar_context, akshare
         done = wait(pending, return_when=FIRST_COMPLETED).done if block else [task for task in pending if task.done()]
         for task in done:
             index, prepared, audit = pending.pop(task)
-            _advance_audit(prepared, lambda: audit.send(task.result()))
+            request = _advance_audit(prepared, lambda: audit.send(task.result()))
+            schedule(index, prepared, audit, request)
+
+    def audit_all(prepared):
+        yield from audit_dividends(connection, prepared)
+        yield from audit_update(connection, prepared, end=end, source=source, calendar_context=calendar_context)
+
+    def schedule(index, prepared, audit, request):
+        while request is not None and not akshare_workers:
+            kind = "dividend_audit" if request[1] is None else "nav_audit"
+            prepared[0][kind]["akshare_deferred"] = True
+            request = _advance_audit(prepared, lambda: audit.send((None, "已暂缓 AKShare 复核")))
+        if request is None:
             save(index, prepared)
+        else:
+            review = review_dividends if request[1] is None else review_reference
+            pending[pool.submit(review, *request)] = (index, prepared, audit)
 
     with ThreadPoolExecutor(max_workers=max(1, akshare_workers), thread_name_prefix="akshare-review") as pool:
         for index, prepared in enumerate(results):
             save_ready()
-            audit = audit_update(connection, prepared, end=end, source=source, calendar_context=calendar_context)
+            audit = audit_all(prepared)
             request = _advance_audit(prepared, lambda: next(audit))
-            if request is None:
-                save(index, prepared)
-            elif not akshare_workers:
-                prepared[0]["nav_audit"]["akshare_deferred"] = True
-                _advance_audit(prepared, lambda: audit.send((None, "已暂缓 AKShare 复核")))
-                save(index, prepared)
-            else:
-                # 只在需要安排新复核且队列满时等待, 避免堆积基金历史数据.
-                if len(pending) >= akshare_workers * 2:
-                    save_ready(block=True)
-                pending[pool.submit(review_reference, *request)] = (index, prepared, audit)
+            if request is not None and akshare_workers and len(pending) >= akshare_workers * 2:
+                save_ready(block=True)
+            schedule(index, prepared, audit, request)
         if pending:
             logging.info("Tushare 取数结束, 等待 %s 只基金完成 AKShare 复核", len(pending))
         while pending:
