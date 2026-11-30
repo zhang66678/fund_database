@@ -124,6 +124,16 @@
 
 分红复核在同轮净值审核前完成, 共用 `--akshare-workers` 后台线程. 设为 `0` 时暂缓并输出待复核基金 CSV, 可继续用 `--file` 重跑分红更新. 摘要的 `dividend_audit` 记录触发原因、确认条数、未解决问题与证据路径; 原始返回、AKShare 对照和通过记录保存到 `data/rejected_rows/本轮时间戳/dividend_基金代码_*.csv`. 此流程不重算复权净值, 也不将缺少公告版本的 AKShare 事件直接插入主表.
 
+### 份额折算
+
+停止 FastAPI 后, 可单独采集已入库基金的全部折算历史. 数据来自 AKShare 的天天基金拆分详情, 无需 Tushare Token. 页面在“分红记录”中按日期展示现金分红和折算.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.update_fund_splits --codes 164818 160420
+```
+
+批量采集可用 `--file <CSV>` (包含 `ts_code`), 或用 `--from-csv <CSV>` 导入已核实的 `ts_code,event_date,split_ratio` 清单. 比例表示 1 份旧份额对应的新份额数. 同一基金、同一折算日重复导入只更新变化, 不删除历史记录.
+
 ### 并发和日期
 
 以下参数用于 `update_database`:
@@ -257,7 +267,7 @@ $list = "data/nav_audit/scans/候选清单.csv"
 
 筛查自动读取数据库同目录 `nav_audit/reviews/` 下的复核 CSV. 对已核对一致的记录, 比对基金代码、净值日、前一净值日、公告版本及两端的单位、累计和复权净值. 原值一致时排除, 原值有变动时重新筛查. 新生成的清单也保存前一笔净值的公告日期, 用于核对该公告版本. 后续明确的复核结论覆盖旧结论, 请求失败保留此前的一致结论. 终端显示本次排除条数.
 
-筛查会核对本地已实施分红的净值除权日、分红金额、累计净值变化和复权涨幅. 能解释差异的正常区间直接排除. 主库未存份额折算比例, 可用 `--split-events <CSV>` 提供已核实的折算记录. CSV 列为 `ts_code,event_date,split_ratio`, 日期格式为 `YYYY-MM-DD`, 比例表示每份旧份额对应的新份额数. 没有核实比例、同区间有多笔事件、数值对不上或复权涨幅本身仍超阈值的记录继续列入清单.
+筛查会核对本地已实施分红的净值除权日、分红金额、累计净值变化和复权涨幅. 能解释差异的正常区间直接排除. 净值筛查通过 `--split-events <CSV>` 读取已核实的折算记录. CSV 列为 `ts_code,event_date,split_ratio`, 日期格式为 `YYYY-MM-DD`, 比例表示每份旧份额对应的新份额数. 没有核实比例、同区间有多笔事件、数值对不上或复权涨幅本身仍超阈值的记录继续列入清单.
 
 AKShare 按基金获取净值及分红、拆分数据, 在原清单附上同日期对照、两种分红算法的区间涨幅和复核状态. `consistent_with_akshare` 表示已观察到的净值和分红可解释该区间, `adj_return_discrepancy` 表示两种算法都与 Tushare 复权涨幅有明显差异. 货币基金、拆分、证据冲突或缺失由人工核对. 筛查清单默认存放在 `data/nav_audit/scans/`, 复核结果存放在 `data/nav_audit/reviews/`. 可以指定 `--output`. 筛查读取 `fund_nav` 中当前的净值.
 

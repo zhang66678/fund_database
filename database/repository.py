@@ -10,7 +10,8 @@ NAV_COLUMNS = ["nav_date", "unit_nav", "accum_nav", "adj_nav"]
 BASIC_COLUMNS = ["found_date", "fund_type", "benchmark"]
 MANAGER_COLUMNS = ["ann_date", "name", "begin_date", "end_date", "edu", "resume"]
 ASSET_COLUMNS = ["ann_date", "nav_date", "net_asset", "total_netasset"]
-DIVIDEND_COLUMNS = ["ann_date", "ex_date", "record_date", "pay_date", "div_cash", "div_proc"]
+DIVIDEND_COLUMNS = ["ann_date", "ex_date", "record_date", "pay_date", "div_cash", "div_proc",
+                    "split_date", "split_ratio"]
 PEER_CATEGORY_SOURCE = "akshare_eastmoney"
 INDEX_NAMES = {"000300.SH": "沪深300", "000905.SH": "中证500", "000852.SH": "中证1000",
                "000016.SH": "上证50", "399006.SZ": "创业板指"}
@@ -85,7 +86,7 @@ class FundRepository(Protocol):
         ...
 
     def get_dividends(self, ts_code: str) -> pd.DataFrame:
-        """返回 DIVIDEND_COLUMNS, 按除息日和公告日倒序展示全部本地披露.
+        """返回 DIVIDEND_COLUMNS, 按除息日或折算日倒序展示全部本地披露.
 
         日期为 pandas 日期, 派现金额为浮点数, 保留缺失值和不同方案版本.
         不累加金额或推断实际分红次数, 未支持的数据源抛出 ValueError.

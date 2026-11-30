@@ -174,10 +174,24 @@ class DuckDBFundRepository:
         ''', [ts_code])
 
     def get_dividends(self, ts_code: str) -> pd.DataFrame:
-        """读取全部分红披露, 保留公告及方案版本, 不汇总金额."""
-        return self._query('''
+        """按事件日期读取分红和折算, 保留现金分红的公告版本."""
+        sql = '''
             SELECT ann_date, ex_date, record_date, pay_date,
-                   CAST(div_cash AS DOUBLE PRECISION) AS div_cash, div_proc
+                   div_cash::DOUBLE AS div_cash, div_proc,
+                   NULL::DATE AS split_date, NULL::DOUBLE AS split_ratio
             FROM fund_dividend WHERE ts_code = ?
-            ORDER BY ex_date DESC NULLS LAST, ann_date DESC NULLS LAST, div_proc
-        ''', [ts_code])
+        '''
+        params = [ts_code]
+        # 旧库仍可读取现金分红, 在下次初始化或折算更新时创建新表.
+        split_table = self._query("SELECT 1 FROM duckdb_tables() WHERE database_name = current_database() "
+                                  "AND schema_name = current_schema() AND table_name = 'fund_split'")
+        if not split_table.empty:
+            sql += '''
+                UNION ALL
+                SELECT NULL, NULL, NULL, NULL, NULL, NULL, event_date, split_ratio::DOUBLE
+                FROM fund_split WHERE ts_code = ?
+            '''
+            params.append(ts_code)
+        return self._query(f'''SELECT * FROM ({sql}) AS records
+            ORDER BY coalesce(ex_date, split_date) DESC NULLS LAST, ann_date DESC NULLS LAST, div_proc
+        ''', params)

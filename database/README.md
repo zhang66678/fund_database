@@ -22,6 +22,7 @@
 | `fund_basic` | `ts_code, name, management, custodian, fund_type, found_date, due_date, list_date, issue_date, delist_date, issue_amount, m_fee, c_fee, duration_year, p_value, min_amount, exp_return, benchmark, status, invest_type, type, trustee, purc_startdate, redm_startdate, market` | `ts_code` |
 | `fund_nav` | `ts_code, ann_date, nav_date, unit_nav, accum_nav, adj_nav, accum_div` | `ts_code, nav_date, ann_date` |
 | `fund_dividend` | `ts_code, ann_date, div_proc, record_date, ex_date, pay_date, div_cash, net_ex_date, account_date` | `ts_code, ann_date, ex_date, div_proc` |
+| `fund_split` | `ts_code, event_date, split_ratio` | `ts_code, event_date` |
 | `trade_calendar` | `exchange, cal_date, is_open` | `exchange, cal_date` |
 | `fund_manager` | `ts_code, ann_date, name, begin_date, end_date, edu, resume` | `ts_code, name, begin_date, ann_date` |
 | `fund_asset` | `ts_code, ann_date, nav_date, net_asset, total_netasset` | `ts_code, nav_date, ann_date` |
@@ -81,7 +82,7 @@
 | `get_basic(code)` | `found_date, fund_type, benchmark` |
 | `get_managers(code)` | 任职历史，按任职日期倒序 |
 | `get_assets(code)` | 资产披露，按净值日期升序 |
-| `get_dividends(code)` | 分红披露，按除息日、公告日倒序 |
+| `get_dividends(code)` | 分红披露和份额折算，按除息日或折算日倒序 |
 | `get_peer_category(code)` | 最近采集的天天基金类型、来源和快照日期 |
 | `get_peer_nav_points(code, dates)` | 本地同类基金在指定日期的最新公告版复权净值 |
 | `get_index_prices(codes, start, end)` | 本地指数的代码, 交易日和收盘点位 |

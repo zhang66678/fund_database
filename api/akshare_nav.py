@@ -50,6 +50,22 @@ def _dividends(frame):
     return {day: float(amount) for day, amount in _dividend_amounts(frame).items()}
 
 
+def split_records(frame):
+    """解析拆分折算明细, 比例为每份旧份额折成的新份额数."""
+    if frame.empty:
+        return []
+    records = []
+    for day, value in zip(_dates(frame, "拆分折算日"), frame["拆分折算比例"]):
+        value = str(value).strip()
+        if value == "暂未披露":
+            continue
+        match = re.fullmatch(r"1(?:\.0+)?\s*[:：]\s*(\d+(?:\.\d+)?)", value)
+        if not match:
+            raise ValueError(f"无法确认 {day} 的每份折算比例")
+        records.append((day.isoformat(), match[1]))
+    return records
+
+
 def fetch_nav(client, code, *, before_request=None, required_date=None):
     """一次复核只请求同一份额的四个指标, 保留接口日期."""
     def query(indicator):

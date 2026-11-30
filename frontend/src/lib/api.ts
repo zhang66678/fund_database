@@ -50,6 +50,8 @@ export interface FundDetails {
     pay_date: string | null
     div_cash: number | null
     div_proc: string | null
+    split_date: string | null
+    split_ratio: number | null
   }>
   managers: Array<{
     name: string | null

@@ -5,6 +5,7 @@ import type { FundDetails } from "@/lib/api"
 import { ratio } from "@/lib/metrics"
 
 const cash = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 10 })
+const shares = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 4, maximumFractionDigits: 10, useGrouping: false })
 
 function Panel({ title, icon: Icon, error, children }: { title: string; icon: LucideIcon; error?: string; children: ReactNode }) {
   return (
@@ -53,9 +54,16 @@ function Dividends({ details }: { details: FundDetails }) {
     <Panel title="分红记录" icon={Banknote} error={details.errors.dividends}>
       {details.dividends.length ? (
         <>
-          <p className="text-xs text-muted-foreground">按除息日倒序 · 保留各公告版本</p>
+          <p className="text-xs text-muted-foreground">按除息日或折算日倒序 · 保留分红公告版本</p>
           <div className="mt-1 max-h-72 overflow-auto">
-            {details.dividends.map((record, index) => (
+            {details.dividends.map((record, index) => record.split_ratio != null ? (
+              <div key={`split-${record.split_date}`} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b py-2.5 last:border-b-0">
+                <span className="text-sm font-medium tabular-nums">{record.split_date}</span>
+                <span className="text-xs text-muted-foreground">
+                  每份基金份额折算为 <span className="font-semibold text-foreground tabular-nums">{shares.format(record.split_ratio)}</span> 份
+                </span>
+              </div>
+            ) : (
               <DisclosureRow key={index} label={record.ex_date ?? "除息日未提供"}
                 value={record.div_cash == null ? "金额未提供" : `${cash.format(record.div_cash)} 元/份`}>
                 <Facts values={[

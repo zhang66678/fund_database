@@ -73,6 +73,8 @@ class FundDividend(BaseModel):
     pay_date: date | None
     div_cash: float | None
     div_proc: str | None
+    split_date: date | None = None
+    split_ratio: float | None = None
 
 
 class FundManager(BaseModel):

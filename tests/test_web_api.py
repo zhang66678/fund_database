@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("fastapi")
@@ -9,8 +10,10 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
+from api.akshare_nav import split_records
 from database.connection import connect
 from database.schema import initialize
+from scripts.update_fund_splits import save_splits
 from web_api.main import create_app
 
 
@@ -85,6 +88,32 @@ def test_analysis_with_no_nav_in_range_returns_fund_details(database):
         assert result["details"]["basic"]["found_date"] == "2020-01-01"
         assert result["details"]["dividends"][0]["div_cash"] == 0.05
         assert client.get("/api/v1/funds/999999/analysis", params=params).status_code == 404
+
+
+def test_split_import_and_dividend_display_on_existing_database(database):
+    with connect(database) as db:
+        db.execute("DROP TABLE fund_split")
+        db.execute("""INSERT INTO fund_dividend (ts_code, ann_date, ex_date, div_cash, div_proc)
+                      VALUES ('000001.OF','2024-01-19','2024-01-20',0.05,'实施')""")
+    url = "/api/v1/funds/000001/analysis?start_date=2024-01-04&end_date=2024-01-05"
+    with TestClient(create_app(database)) as client:
+        before = client.get(url).json()["details"]
+        assert [record["div_cash"] for record in before["dividends"]] == [0.05]
+
+        raw = pd.DataFrame({"拆分折算日": ["2024-01-21", "2024-01-18", "2024-01-22"],
+                            "拆分折算比例": ["1:1.0410", "1:0.6048", "暂未披露"]})
+        frame = pd.DataFrame([("000001", day, ratio) for day, ratio in split_records(raw)],
+                             columns=["ts_code", "event_date", "split_ratio"])
+        assert save_splits(database, frame) == {"inserted": 2, "updated": 0, "unchanged": 0}
+        assert save_splits(database, frame)["unchanged"] == 2
+        with pytest.raises(ValueError):
+            save_splits(database, pd.concat([frame, frame.iloc[:1].assign(split_ratio="1.1000")]))
+
+        after = client.get(url).json()["details"]
+        assert not after["errors"]
+        assert [(r["split_date"], r["split_ratio"], r["div_cash"]) for r in after["dividends"]] == [
+            ("2024-01-21", 1.041, None), (None, None, 0.05), ("2024-01-18", 0.6048, None),
+        ]
 
 
 def test_benchmark_disclosures_and_comparison_reuse_local_data(database):
