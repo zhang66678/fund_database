@@ -10,6 +10,7 @@ from database.schema import initialize
 from api.akshare_nav import fetch_nav
 from etl.update_funds import update_funds
 from etl import nav_update_audit
+from etl.update_scope import read_disclosure_overrides
 
 
 CODE = "000001.OF"
@@ -108,6 +109,63 @@ def test_daily_update_repairs_cash_addition_return_to_ex_date_base(tmp_path, mon
     assert result["funds"][0]["nav_audit"]["corrected_dates"] == [str(day)]
     with connect(path, read_only=True) as db:
         assert db.execute("SELECT adj_nav FROM fund_nav WHERE nav_date=?", [day]).fetchone()[0] == Decimal("2.2")
+
+
+@pytest.mark.parametrize(("category", "today", "incoming", "override", "pending"), [
+    (None, "2026-11-28", [], False, True),
+    (None, "2026-11-29", [], False, False),
+    ("FOF-稳健型", "2026-12-02", [], False, True),
+    ("FOF-稳健型", "2026-12-03", [], False, False),
+    ("QDII-混合", "2026-12-01", [], False, True),
+    ("QDII-混合", "2026-12-02", [], False, False),
+    ("FOF-稳健型", "2026-11-30", [], True, False),
+    ("FOF-稳健型", "2026-12-01", [("2026-11-30", 2.02)], False, False),
+    ("FOF-稳健型", "2026-11-30", [("2026-11-27", 5)], False, False),
+])
+def test_disclosure_grace_applies_only_to_trailing_missing_dates(tmp_path, monkeypatch, category,
+                                                            today, incoming, override, pending):
+    from importlib import import_module
+
+    path = _database(tmp_path)
+    prev = date(2026, 11, 26)
+    missing = date(2026, 11, 27)
+
+    class ClockDate(date):
+        @classmethod
+        def today(cls):
+            return date.fromisoformat(today)
+
+    monkeypatch.setattr(import_module("etl.update_funds"), "date", ClockDate)
+    with connect(path) as db:
+        db.execute("DELETE FROM fund_nav")
+        db.execute("INSERT INTO fund_nav VALUES (?,?,?,1,1,2,NULL)", [CODE, prev, prev])
+        db.executemany("INSERT INTO trade_calendar VALUES ('SSE',?,?)", [
+            (day, int(day.weekday() < 5)) for day in pd.date_range(prev, today).date
+        ])
+        if category:
+            db.execute("""INSERT INTO fund_category (ts_code,source,snapshot_date,category)
+                          VALUES (?,'akshare_eastmoney',?,?)""", [CODE, prev, category])
+    overrides = None
+    if override:
+        config = tmp_path / "rules.csv"
+        config.write_text("ts_code,days,day_type\n000001,0,calendar\n", encoding="utf-8")
+        overrides = read_disclosure_overrides(config)
+    calls = []
+
+    def fetch(code, day):
+        calls.append((code, day))
+        raise ValueError("reference unavailable")
+
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", fetch)
+    rows = [(date.fromisoformat(day), 1.01, 1.01, adj) for day, adj in incoming]
+    end = max([missing, *[row[0] for row in rows]])
+    result = update_funds(Source(rows), path, end=end, refresh_days=1, datasets=["nav"], disclosure_overrides=overrides)
+    audit = result["funds"][0]["nav_audit"]
+    assert calls == ([] if pending else [(CODE, missing)])
+    assert audit["pending_disclosure_dates"] == ([str(missing)] if pending else [])
+    assert audit["missing_open_dates"] == ([] if pending or (rows and rows[0][0] == missing) else [str(missing)])
+    assert result["pending_disclosure_funds"] == int(pending)
+    assert result["status"] == ("completed" if pending else "partial")
 
 
 def test_update_command_fetches_calendar_and_fills_gap(tmp_path,monkeypatch):

@@ -10,6 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from database.connection import DATABASE_PATH, connect
+from database.repository import PEER_CATEGORY_SOURCE
 from database.schema import initialize
 from database.writer import calendar_last_date, update_targets, write_batch
 from etl.import_snapshot import normalize
@@ -84,7 +85,7 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
                  end: date | None = None, refresh_days: int = REFRESH_DAYS,
                  full_history: bool = False, datasets: Sequence[str] | None = None,
                  codes: Sequence[str] | None = None, workers: int = 1,
-                 nav_state: str = "all", akshare_workers: int = 1) -> dict:
+                 nav_state: str = "all", akshare_workers: int = 1, disclosure_overrides=None) -> dict:
     """默认从每只基金最后净值日前回看 7 天, 补上停更期间的数据.
 
     基础资料, 分红和经理每次重新获取; 净值和资产按各自最新日期补更.
@@ -98,7 +99,8 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
     nav_state 可选 all/existing/missing, 按任务开始时是否有净值筛选基金.
     本机 DuckDB 更新期间需停止网站, 不在网络请求期间开启数据库事务.
     """
-    end = end or date.today()
+    today = date.today()
+    end = end or today
     if not 1 <= workers <= 16:
         raise ValueError("workers must be between 1 and 16")
     if not 0 <= akshare_workers <= MAX_AKSHARE_WORKERS:
@@ -177,13 +179,30 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
         def prepare(target):
             return fetch(target, asset_dates.get(target[0]))
 
-        calendar_context = {"rows": dict(connection.execute("SELECT cal_date,is_open FROM trade_calendar WHERE exchange='SSE'").fetchall())}
+        calendar_context = {}
+        if "nav" in selected:
+            calendar_context = {
+                "rows": dict(connection.execute("SELECT cal_date,is_open FROM trade_calendar WHERE exchange='SSE'").fetchall()),
+                "completed_through": today - timedelta(days=1),
+                "disclosure_overrides": disclosure_overrides or {},
+                "latest_stored_nav": {target[0]: target[4] for target in targets},
+                "categories": dict(connection.execute("""
+                    SELECT ts_code, category FROM fund_category WHERE source=?
+                    QUALIFY row_number() OVER (PARTITION BY ts_code ORDER BY snapshot_date DESC) = 1
+                """, [PEER_CATEGORY_SOURCE]).fetchall()),
+            }
 
         summary["funds"] = _save_results(connection, fetch_updates(prepare, targets, workers), end=end,
                                          source=source, calendar_context=calendar_context,
                                          akshare_workers=akshare_workers, total=len(targets))
         if any(record["status"] in ("failed", "partial") for record in summary["funds"]):
             summary["status"] = "partial"
+        if "nav" in selected:
+            pending = sum(bool(record.get("nav_audit", {}).get("pending_disclosure_dates"))
+                          for record in summary["funds"])
+            summary["pending_disclosure_funds"] = pending
+            if pending:
+                logging.info("待披露净值: %s 只基金, 下次更新继续检查", pending)
     logging.info("Update finished: status=%s funds=%s failed=%s", summary["status"], len(summary["funds"]),
                  sum(r["status"] in ("failed", "partial") for r in summary["funds"]))
     return summary

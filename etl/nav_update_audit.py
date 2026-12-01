@@ -102,6 +102,38 @@ def _local_reference(connection, code, rows, details):
     return local_unit, local_accum, cash, set()
 
 
+def _disclosure_rule(code, name, fund_type, context):
+    if code in context["disclosure_overrides"]:
+        return context["disclosure_overrides"][code]
+    labels = f"{name or ''} {fund_type or ''} {context['categories'].get(code) or ''}".upper()
+    if "FOF" in labels or "基金中基金" in labels:
+        return 3, "trading"
+    if "QDII" in labels:
+        return 2, "trading"
+    return 1, "calendar"
+
+
+def _pending_disclosure_dates(missing, latest_nav_day, completed_through, calendar, grace):
+    """仅延后末尾缺失的净值日, 宽限日结束后恢复检查."""
+    days, day_type = grace
+    tail = sorted(day for day in missing if latest_nav_day is None or day > latest_nav_day)
+    if not tail or days == 0:
+        return []
+    if day_type == "calendar":
+        return [day for day in tail if (completed_through - day).days < days]
+
+    # shortcut: 特殊基金以 SSE 开市日近似工作日, 有个别披露规则时按代码配置.
+    day = completed_through
+    while day > tail[0]:
+        if day not in calendar:
+            return []  # 日历不足以确认仍在披露期, 继续原缺失检查.
+        days -= calendar[day]
+        if days == 0:
+            return [missing_day for missing_day in tail if missing_day >= day]
+        day -= timedelta(days=1)
+    return tail
+
+
 def audit_update(connection, prepared, *, end, source, calendar_context):
     """本地审核在主线程执行, 需要 AKShare 时交出请求并等待结果后续审."""
     record, frames, details = prepared
@@ -111,7 +143,8 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     code = record["code"]
     start = date.fromisoformat(record["start"])
     basic = connection.execute("SELECT found_date, due_date, delist_date, fund_type FROM fund_basic WHERE ts_code=?", [code]).fetchone()
-    cutoff = min(end, date.today() - timedelta(days=1))
+    completed_through = calendar_context["completed_through"]
+    cutoff = min(end, completed_through)
     terminal = [d for d in basic[1:3] if d is not None] if basic else []
     cutoff = min([cutoff, *terminal])
     stored = connection.execute("""
@@ -131,8 +164,18 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     required = set(pd.date_range(start, cutoff).date) if start <= cutoff else set()
     calendar = _calendar(connection, source, start, cutoff, calendar_context, required)
     expected = {day for day in required if calendar.get(day) == 1}
-    missing = sorted(expected - rows.keys())
-    summary = {"missing_open_dates": list(map(str, missing)), "corrected_dates": [], "filled_dates": [], "unresolved": []}
+    latest_nav_day = max(rows, default=None)
+    latest_stored = calendar_context["latest_stored_nav"].get(code)
+    if latest_stored and (latest_nav_day is None or latest_stored > latest_nav_day):
+        latest_nav_day = latest_stored
+    pending = _pending_disclosure_dates(
+        expected - rows.keys(), latest_nav_day, completed_through, calendar,
+        _disclosure_rule(code, record.get("name"), basic[3] if basic else None, calendar_context),
+    )
+    expected.difference_update(pending)
+    summary = {"missing_open_dates": list(map(str, sorted(expected - rows.keys()))),
+               "pending_disclosure_dates": list(map(str, pending)),
+               "corrected_dates": [], "filled_dates": [], "unresolved": []}
     record["nav_audit"] = summary
     if calendar_context.get("error") or required - calendar.keys():
         summary["calendar_error"] = calendar_context.get("error") or "交易日历未覆盖审核区间"
