@@ -11,6 +11,7 @@ import sys
 import pandas as pd
 
 from database.connection import ROOT
+from database.repository import uses_money_yield
 from database.schema import TABLES
 from database.writer import write_batch
 from etl.import_snapshot import normalize
@@ -209,7 +210,7 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
                 if not can_seed and (not previous or not previous["adj_nav"] or previous["adj_nav"] <= 0):
                     raise ValueError("缺少有效的前一笔复权净值")
                 if reference is None:
-                    if basic and basic[3] and "货币" in basic[3]:
+                    if basic and uses_money_yield(code, basic[3]):
                         raise ValueError("货币基金异常需要单独核对")
                     reference, fetch_error = yield code, day
                     if fetch_error:

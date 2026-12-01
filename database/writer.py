@@ -1,5 +1,6 @@
 """批量写入 schema 中的业务表, 由事务保证每批数据的原子性."""
 
+from database.repository import MONEY_NAV_CODES
 from database.schema import TABLES
 
 
@@ -11,12 +12,19 @@ def existing_fund_codes(connection) -> set[str]:
 def update_targets(connection) -> list[tuple]:
     """从完整基金表读取任务, 包括已终止基金和没有净值的新入库基金."""
     return connection.execute('''
-        SELECT b.ts_code, b.name, b.market, b.found_date, n.last_nav_date
-        FROM fund_basic b LEFT JOIN (
+        SELECT b.ts_code, b.name, b.market, b.found_date,
+               CASE WHEN b.is_money THEN y.last_yield_date ELSE n.last_nav_date END,
+               b.is_money
+        FROM (
+            SELECT *, coalesce(contains(fund_type, '货币'), FALSE)
+                      AND ts_code NOT IN (SELECT unnest(?)) AS is_money FROM fund_basic
+        ) b LEFT JOIN (
             SELECT ts_code, max(nav_date) AS last_nav_date FROM fund_nav GROUP BY ts_code
         ) n ON b.ts_code = n.ts_code
+        LEFT JOIN (SELECT ts_code, max(yield_date) AS last_yield_date FROM fund_money_yield GROUP BY ts_code) y
+            ON b.ts_code = y.ts_code
         ORDER BY b.ts_code
-    ''').fetchall()
+    ''', [list(MONEY_NAV_CODES)]).fetchall()
 
 
 def calendar_last_date(connection):
@@ -60,6 +68,10 @@ def upsert(connection, table: str, frame) -> dict:
         # 先转换到目标类型, 避免浮点/Decimal 差异影响幂等性统计.
         casts = ", ".join(f'CAST("{c}" AS {spec["columns"][c]}) AS "{c}"' for c in columns)
         connection.execute(f'CREATE OR REPLACE TEMP TABLE staged AS SELECT {casts} FROM incoming')
+        if table == "fund_money_yield":
+            # 两项指标分别抓取, 一项缺失时保留该日已入库的原值.
+            carried = ", ".join(f'"{c}" = coalesce(s."{c}", t."{c}")' for c in values)
+            connection.execute(f'UPDATE staged s SET {carried} FROM fund_money_yield t WHERE {join}')
         inserted, updated = connection.execute(
             f'SELECT count(*) FILTER (WHERE t."{keys[0]}" IS NULL), '
             f'count(*) FILTER (WHERE t."{keys[0]}" IS NOT NULL AND ({changed})) '

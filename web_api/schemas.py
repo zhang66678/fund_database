@@ -127,10 +127,21 @@ class BenchmarkSeries(Fund):
     points: list[ReturnPoint]
 
 
+class FundCoverage(DateRange):
+    money_market: bool = False
+
+
+class MoneyYieldPoint(BaseModel):
+    yield_date: date
+    income_per_10000: float | None
+    annualized_7d: float | None
+
+
 class FundAnalysis(BaseModel):
     fund: Fund
     actual_range: DateRange | None
     nav: list[NavPoint]
+    money_yield: list[MoneyYieldPoint] | None = None
     performance: list[PerformancePoint]
     performance_error: str | None
     metrics: Metrics | None

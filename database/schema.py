@@ -27,6 +27,11 @@ TABLES = {
                     **dict.fromkeys("unit_nav accum_nav adj_nav accum_div".split(), "DECIMAL(24,10)")},
         "key": ("ts_code", "nav_date", "ann_date"),
     },
+    "fund_money_yield": {
+        "columns": {"ts_code": "VARCHAR", "yield_date": "DATE", "income_per_10000": "DECIMAL(24,10)",
+                    "annualized_7d": "DECIMAL(24,10)"},
+        "key": ("ts_code", "yield_date"),
+    },
     "fund_dividend": {
         "columns": {"ts_code": "VARCHAR", "ann_date": "DATE", "div_proc": "VARCHAR",
                     "record_date": "DATE", "ex_date": "DATE", "pay_date": "DATE",

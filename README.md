@@ -91,7 +91,7 @@ flowchart LR
 ## 当前状态
 
 - 运行环境：Windows、Python 3.14、项目内 `.venv`，构建前端使用 Node.js 24。
-- 数据源：日常采集使用 Tushare，异常净值由 AKShare 复核。页面读取本地 DuckDB。
+- 数据源：普通基金净值从 Tushare 采集，异常由 AKShare 复核；货币基金的每万份收益和七日年化收益率直接从 AKShare 采集。页面读取本地 DuckDB。
 - 名单：`scripts.sync_fund_list` 获取快照并同步新增基金与基础资料; `scripts.update_fund_list` 保留仅下载快照的用法。
 - 存储：DuckDB 单文件，默认 `data/fund_database.duckdb`。
 - 页面：基金分析、基金对比、数据说明。

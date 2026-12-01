@@ -16,6 +16,16 @@ PEER_CATEGORY_SOURCE = "akshare_eastmoney"
 INDEX_NAMES = {"000300.SH": "沪深300", "000905.SH": "中证500", "000852.SH": "中证1000",
                "000016.SH": "上证50", "399006.SZ": "创业板指"}
 
+# 按净值披露的货币份额, 包括已清算的前海开源尊享 A/B.
+MONEY_NAV_CODES = (
+    "003816.OF", "004473.OF", "004474.OF",
+    "007696.OF", "007708.OF", "007709.OF", "007746.OF", "007805.OF", "007858.OF", "007868.OF", "007869.OF",
+)
+
+
+def uses_money_yield(ts_code: str, fund_type: str | None) -> bool:
+    return ts_code not in MONEY_NAV_CODES and "货币" in str(fund_type)
+
 
 class FundRepository(Protocol):
     """不同存储实现遵守相同方法和返回约定, 由调用方注入具体实现."""
@@ -58,6 +68,10 @@ class FundRepository(Protocol):
 
     def list_available_funds(self) -> dict[str, str]:
         """返回基金选择项, 按代码排序; 在线来源可沿用本地候选名单."""
+        ...
+
+    def get_money_yields(self, ts_code: str, start_date: date | None, end_date: date | None) -> pd.DataFrame:
+        """返回 yield_date, income_per_10000, annualized_7d, 年化率为小数."""
         ...
 
     def get_calendar(self) -> pd.DataFrame:

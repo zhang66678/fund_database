@@ -7,7 +7,7 @@ from datetime import date
 
 import pandas as pd
 
-from database.repository import FundRepository, NAV_COLUMNS
+from database.repository import FundRepository, NAV_COLUMNS, uses_money_yield
 from services.fund_metrics import calculate_metrics
 from services.peer_returns import get_peer_returns
 from services.index_prices import get_index_series
@@ -68,6 +68,16 @@ class FundService:
         """提供本地基金选择项, 不读取文件或依赖页面组件."""
         return self._repository.list_available_funds()
 
+    def uses_money_yield(self, ts_code: str) -> bool:
+        code = _normalize_code(ts_code)
+        basic = self._repository.get_basic(code)
+        return not basic.empty and uses_money_yield(code, basic.iloc[0]["fund_type"])
+
+    def get_money_yields(self, ts_code: str, start_date: date | None, end_date: date | None) -> pd.DataFrame:
+        if start_date is not None and end_date is not None and start_date > end_date:
+            raise ValueError("开始日期不能晚于结束日期")
+        return self._repository.get_money_yields(_normalize_code(ts_code), start_date, end_date)
+
     def get_metrics(self, ts_code: str, start_date: date, end_date: date) -> dict:
         """指标始终采用复权净值, 不受页面勾选的曲线类型影响."""
         nav = self.get_nav(ts_code, start_date, end_date, ["adj_nav"])
@@ -117,6 +127,8 @@ class FundService:
             raise ValueError("开始日期不能晚于结束日期")
         navs = {}
         for code in codes:
+            if self.uses_money_yield(code):
+                raise ValueError(f"{code}: 请在基金分析页查看货币基金收益")
             nav = self.get_nav(code, start_date, end_date, ["adj_nav"])
             if nav.empty:
                 raise ValueError(f"{code}: 所选区间没有净值数据")

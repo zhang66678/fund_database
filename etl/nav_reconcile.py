@@ -8,6 +8,7 @@ from time import monotonic, sleep
 import pandas as pd
 
 from api.akshare_nav import fetch_nav
+from database.repository import uses_money_yield
 from etl.update_scope import fetch_updates
 
 
@@ -82,7 +83,7 @@ def review_nav(candidates, client, *, workers=1, request_interval=0.0, progress=
     def review_fund(item):
         code, group = item
         try:
-            if group.fund_type.str.contains("货币").any():
+            if any(uses_money_yield(code, kind) for kind in group.fund_type):
                 details = [{"review_status": "money_fund_needs_review"}] * len(group)
             else:
                 data = fetch_nav(client, code, before_request=wait_for_request if request_interval else None)

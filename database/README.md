@@ -21,6 +21,7 @@
 | --- | --- | --- |
 | `fund_basic` | `ts_code, name, management, custodian, fund_type, found_date, due_date, list_date, issue_date, delist_date, issue_amount, m_fee, c_fee, duration_year, p_value, min_amount, exp_return, benchmark, status, invest_type, type, trustee, purc_startdate, redm_startdate, market` | `ts_code` |
 | `fund_nav` | `ts_code, ann_date, nav_date, unit_nav, accum_nav, adj_nav, accum_div` | `ts_code, nav_date, ann_date` |
+| `fund_money_yield` | `ts_code, yield_date, income_per_10000, annualized_7d` | `ts_code, yield_date` |
 | `fund_dividend` | `ts_code, ann_date, div_proc, record_date, ex_date, pay_date, div_cash, net_ex_date, account_date` | `ts_code, ann_date, ex_date, div_proc` |
 | `fund_split` | `ts_code, event_date, split_ratio` | `ts_code, event_date` |
 | `trade_calendar` | `exchange, cal_date, is_open` | `exchange, cal_date` |

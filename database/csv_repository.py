@@ -86,6 +86,9 @@ class CsvFundRepository:
         basic["found_date"] = _parse_date(basic.found_date.astype("string"), required=False)
         return basic.reset_index(drop=True)
 
+    def get_money_yields(self, ts_code, start_date, end_date) -> pd.DataFrame:
+        raise ValueError("CSV 对照模式暂不提供货币基金收益")
+
     def get_assets(self, ts_code: str) -> pd.DataFrame:
         """旧 CSV 对照模式尚未提供资产资料, 不混用数据库数据."""
         raise ValueError("CSV 对照模式暂不提供基金资产资料")

@@ -7,7 +7,7 @@ import duckdb
 import pandas as pd
 
 from database.connection import DATABASE_PATH, connect
-from database.repository import PEER_CATEGORY_SOURCE
+from database.repository import MONEY_NAV_CODES, PEER_CATEGORY_SOURCE
 
 
 class DuckDBFundRepository:
@@ -53,14 +53,31 @@ class DuckDBFundRepository:
             raise OSError("数据库读取失败, 请检查路径, 初始化状态或其他写入进程") from exc
 
     def list_available_funds(self) -> dict[str, str]:
-        """只列出已存储净值的基金, 不过滤已终止基金."""
+        """列出已存净值的基金及货币基金资料, 不过滤已终止基金."""
         frame = self._query('''
             SELECT n.ts_code, COALESCE(b.name, '名称未提供') AS name
-            FROM (SELECT DISTINCT ts_code FROM fund_nav) n
+            FROM (SELECT ts_code FROM fund_nav
+                  UNION SELECT ts_code FROM fund_basic WHERE contains(fund_type, '货币')
+                    AND ts_code NOT IN (SELECT unnest(?))) n
             LEFT JOIN fund_basic b ON n.ts_code = b.ts_code
             ORDER BY n.ts_code
-        ''')
-        return dict(zip(frame.ts_code, frame.name))
+        ''', [list(MONEY_NAV_CODES)])
+        names = dict(zip(frame.ts_code, frame.name))
+        if "003816.OF" in names:
+            names["003816.OF"] = "银华日利 B"
+        return names
+
+    def get_money_yields(self, ts_code, start_date, end_date) -> pd.DataFrame:
+        exists = self._query("SELECT 1 FROM information_schema.tables WHERE table_name='fund_money_yield'")
+        if exists.empty:
+            return pd.DataFrame(columns=["yield_date", "income_per_10000", "annualized_7d"])
+        return self._query('''
+            SELECT yield_date, income_per_10000::DOUBLE AS income_per_10000,
+                   annualized_7d::DOUBLE AS annualized_7d
+            FROM fund_money_yield WHERE ts_code=? AND yield_date BETWEEN
+                coalesce(?::DATE, DATE '0001-01-01') AND coalesce(?::DATE, DATE '9999-12-31')
+            ORDER BY yield_date
+        ''', [ts_code, start_date, end_date])
 
     def get_index_prices(self, codes: list[str], start_date: date, end_date: date) -> pd.DataFrame:
         exists = self._query("SELECT 1 FROM information_schema.tables WHERE table_name='index_daily'")

@@ -7,6 +7,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from database.repository import MONEY_NAV_CODES
 from etl.nav_review_history import exclude_verified
 
 
@@ -35,24 +36,29 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
         raise ValueError("涨幅阈值必须为正的有限数值")
     if codes is not None and not codes:
         raise ValueError("审核范围不能为空")
-    params = {"codes": codes, "start": start, "end": end, "gap_pp": gap_pp, "move_pct": move_pct}
+    scope = {"codes": codes, "money_nav_codes": list(MONEY_NAV_CODES)}
+    params = {**scope, "start": start, "end": end, "gap_pp": gap_pp, "move_pct": move_pct}
     with duckdb.connect(str(database), read_only=True, config={"threads": 4, "memory_limit": "2GB"}) as db:
         db.execute("SET preserve_insertion_order = false")
         db.register("verified_split_events", _read_split_events(split_events))
         funds = db.execute("""
             SELECT coalesce(b.ts_code, n.ts_code) AS ts_code, b.name, b.fund_type, b.status AS fund_status,
-                   n.ts_code IS NOT NULL AS has_nav
+                   n.ts_code IS NOT NULL AS has_nav, coalesce(contains(b.fund_type, '货币')
+                     AND b.ts_code NOT IN (SELECT unnest($money_nav_codes)), FALSE) AS is_money
             FROM fund_basic b FULL JOIN (SELECT DISTINCT ts_code FROM fund_nav) n USING (ts_code)
             WHERE $codes::VARCHAR[] IS NULL OR b.ts_code IN (SELECT unnest($codes::VARCHAR[]))
-        """, {"codes": codes}).fetchdf()
+        """, scope).fetchdf()
         if codes is not None and (missing := set(codes) - set(funds.ts_code)):
             raise ValueError(f"基金名单中没有 {', '.join(sorted(missing))}")
+        funds = funds.loc[~funds.is_money].copy()
         query = """
             WITH latest AS (
                 SELECT ts_code, nav_date, ann_date, unit_nav, accum_nav, adj_nav
                 FROM fund_nav
                 WHERE ($codes::VARCHAR[] IS NULL OR ts_code IN (SELECT unnest($codes::VARCHAR[])))
                   AND ts_code BETWEEN $first AND $last
+                  AND ts_code NOT IN (SELECT ts_code FROM fund_basic WHERE contains(fund_type, '货币')
+                    AND ts_code NOT IN (SELECT unnest($money_nav_codes)))
                   AND ($end::DATE IS NULL OR nav_date <= $end::DATE)
                 QUALIFY row_number() OVER (PARTITION BY ts_code, nav_date ORDER BY ann_date DESC) = 1
             ), previous AS (

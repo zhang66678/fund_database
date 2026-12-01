@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from api.akshare_money import HISTORICAL_MONEY_YIELD, fetch_money_yield
 from api.fund_fields import ASSET_FIELDS, BASIC, DIV_FIELDS, MANAGER_FIELDS, NAV_FIELDS
+from database.repository import uses_money_yield
 from database.writer import write_batch
 from etl.extract import fetch_series, paged
 from etl.import_snapshot import normalize
@@ -82,7 +84,7 @@ def _fetch_details(source, code, found, last_asset, end, refresh_days,
 def fetch_fund_update(source, target, last_asset, *, end, refresh_days,
                       full_history, datasets, rejected_dir):
     """只请求和清洗数据, 不接触数据库连接. 单项失败仍尝试其他资料."""
-    code, name, market, found, last = target
+    code, name, market, found, last, is_money = target
     record = {"code": code, "name": name, "status": "ok"}
     frames = {}
     try:
@@ -92,7 +94,25 @@ def fetch_fund_update(source, target, last_asset, *, end, refresh_days,
                 raise ValueError("Expected exactly one matching fund basic record")
             frames["fund_basic"], _ = normalize("fund_basic", basic)
             found = frames["fund_basic"].found_date.iloc[0]
-        if "nav" in datasets:
+            new_money = uses_money_yield(code, frames["fund_basic"].fund_type.iloc[0])
+            if new_money != is_money:
+                is_money, last = new_money, None
+        if is_money and ("nav" in datasets or "money" in datasets):
+            start = _series_start(found, last, end, refresh_days, full_history)
+            history = HISTORICAL_MONEY_YIELD.get(code)
+            history_complete = history is not None and last is not None and last >= history[0]
+            if start <= end and (full_history or not history_complete):
+                frame, failures = fetch_money_yield(code, start, end)
+                if not frame.empty:
+                    frames["fund_money_yield"] = frame
+                status = "partial" if failures or (frame.empty and last is None) else "ok"
+                record.update(status=status, money_yield={"source": "akshare_eastmoney", "start": str(start),
+                              "rows": len(frame), "errors": failures})
+                if status == "partial":
+                    logging.warning("货币基金收益未完整获取 %s: %s", code, failures or "没有可用收益")
+            else:
+                record["status"] = "skipped"
+        elif "nav" in datasets:
             start = _series_start(found, last, end, refresh_days, full_history)
             if start <= end:
                 logging.info("Updating %s %s: %s to %s", code, name, start, end)

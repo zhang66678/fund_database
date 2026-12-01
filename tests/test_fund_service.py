@@ -80,6 +80,9 @@ class ComparisonRepository:
         dates = pd.date_range("2020-01-03", "2020-01-09")
         return pd.DataFrame({"cal_date": dates, "is_open": (dates.dayofweek < 5).astype(int)})
 
+    def get_basic(self, code):
+        return pd.DataFrame({"fund_type": ["混合型"]})
+
     def list_available_funds(self):
         return {code: f"样本{index}" for index, code in enumerate(self.frames, 1)}
 

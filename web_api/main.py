@@ -17,7 +17,7 @@ from database.connection import DATABASE_PATH, ROOT
 from database.duckdb_repository import DuckDBFundRepository
 from database.repository import INDEX_NAMES
 from services.fund_service import FundService
-from web_api.schemas import BenchmarkSeries, DateRange, Fund, FundAnalysis, FundComparison, SearchResult
+from web_api.schemas import BenchmarkSeries, DateRange, Fund, FundAnalysis, FundComparison, FundCoverage, SearchResult
 
 
 logger = logging.getLogger(__name__)
@@ -91,15 +91,21 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         ))
         return SearchResult(funds=matches[:SEARCH_LIMIT], truncated=len(matches) > SEARCH_LIMIT)
 
-    @app.get("/api/v1/funds/{code}/coverage", response_model=DateRange)
-    def get_coverage(code: str, service: FundService = service_dependency) -> DateRange:
+    @app.get("/api/v1/funds/{code}/coverage", response_model=FundCoverage | None, response_model_exclude_defaults=True)
+    def get_coverage(code: str, service: FundService = service_dependency) -> FundCoverage | None:
         try:
+            if service.uses_money_yield(code):
+                money = service.get_money_yields(code, None, date.today())
+                if money.empty:
+                    return None
+                return FundCoverage(start_date=money.yield_date.min().date(),
+                                    end_date=money.yield_date.max().date(), money_market=True)
             nav = service.get_nav(code, end_date=date.today(), nav_types=["unit_nav"])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if nav.empty:
             raise HTTPException(404, "暂无该基金的本地净值数据。")
-        return DateRange(start_date=nav.nav_date.min().date(), end_date=nav.nav_date.max().date())
+        return FundCoverage(start_date=nav.nav_date.min().date(), end_date=nav.nav_date.max().date())
 
     @app.get("/api/v1/funds/{code}/analysis", response_model=FundAnalysis)
     def get_analysis(
@@ -113,6 +119,17 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         if set(benchmark_codes) - INDEX_NAMES.keys():
             raise HTTPException(422, "包含不支持的宽基指数。")
         try:
+            if service.uses_money_yield(code):
+                money = service.get_money_yields(code, start_date, end_date)
+                code = code.strip().upper().removesuffix(".OF") + ".OF"
+                fund = Fund(code=code, name=service.list_available_funds().get(code, "名称未提供"))
+                actual = None if money.empty else DateRange(start_date=money.yield_date.min().date(),
+                                                            end_date=money.yield_date.max().date())
+                return FundAnalysis(
+                    fund=fund, actual_range=actual, nav=[], money_yield=_records(money),
+                    performance=[], performance_error=None, metrics=None, metrics_error=None,
+                    benchmarks=[], benchmark_errors={}, details=_details(service, code), peer_returns=None, peer_error=None,
+                )
             nav = service.get_nav(code, start_date, end_date)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

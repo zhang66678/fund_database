@@ -28,7 +28,7 @@ def main() -> int:
                         metavar=f"0-{MAX_AKSHARE_WORKERS}",
                         help="AKShare 复核线程数, 默认 1; 设为 0 暂缓并输出待复核基金清单")
     parser.add_argument("--nav-state", choices=NAV_STATES, default="all",
-                        help="按是否已有净值筛选基金: all 全部, existing 已有, missing 尚无; 默认 all")
+                        help="按是否已有净值或货币收益筛选基金: all 全部, existing 已有, missing 尚无; 默认 all")
     parser.add_argument("--request-interval", type=float, default=0.15,
                         help="所有线程共享的请求最小间隔(秒), 默认 0.15, 最小 0.12 (500次/分钟)")
     parser.add_argument("--nav-disclosure-overrides", type=Path, metavar="CSV",
@@ -46,8 +46,9 @@ def main() -> int:
     try:
         codes = read_update_codes(args.codes, args.csv_path)
         overrides = read_disclosure_overrides(args.nav_disclosure_overrides) if args.nav_disclosure_overrides else None
-        source = Source()
-        source.interval = args.request_interval
+        source = None if args.datasets == ["money"] else Source()
+        if source is not None:
+            source.interval = args.request_interval
         summary = update_funds(source, args.database, end=args.end_date,
                                refresh_days=args.refresh_days, full_history=args.full_history,
                                datasets=args.datasets, codes=codes, workers=args.workers,

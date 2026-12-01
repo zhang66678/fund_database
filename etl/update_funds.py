@@ -20,7 +20,7 @@ from etl.update_fund_data import fetch_fund_update, save_fund_update
 from etl.update_scope import NAV_STATES, REFRESH_DAYS, fetch_updates
 
 
-DATASETS = ("basic", "nav", "dividend", "manager", "asset", "calendar")
+DATASETS = ("basic", "nav", "money", "dividend", "manager", "asset", "calendar")
 MAX_AKSHARE_WORKERS = 4
 
 
@@ -140,6 +140,8 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
             targets = [target for target in targets if target[0] in requested_codes]
         if nav_state != "all":
             targets = [target for target in targets if (target[4] is not None) == (nav_state == "existing")]
+        if selected - {"calendar"} == {"money"}:
+            targets = [target for target in targets if target[5]]
         summary["target_count"] = len(targets)
         logging.info("Update started: funds=%s datasets=%s end=%s refresh_days=%s full_history=%s workers=%s nav_state=%s akshare_workers=%s",
                      len(targets), summary["datasets"], end, refresh_days, full_history, workers, nav_state, akshare_workers)
