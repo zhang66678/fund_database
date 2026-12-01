@@ -6,10 +6,24 @@ from pathlib import Path
 
 import pandas as pd
 
+from etl.nav_reconcile import RETURN_TOLERANCE_PP
+
 
 DATES = ("ann_date", "nav_date", "prev_date")
 PRICES = ("unit_nav", "prev_unit_nav", "accum_nav", "prev_accum_nav", "adj_nav", "prev_adj_nav")
 REQUIRED = {"ts_code", "review_status", *DATES, *PRICES}
+
+
+def matches_reference_return(row):
+    """旧复核曾接受两种公式, 一致状态仍须通过除息基准复算."""
+    try:
+        previous, current, reference = (Decimal(row[field]) for field in
+                                        ("prev_adj_nav", "adj_nav", "reference_move_pct"))
+        return (all(number.is_finite() for number in (previous, current, reference))
+                and min(previous, current) > 0
+                and abs((current / previous - 1) * 100 - reference) <= Decimal(str(RETURN_TOLERANCE_PP)))
+    except (ArithmeticError, KeyError, TypeError):
+        return False
 
 
 def _date(value):
@@ -41,7 +55,7 @@ def exclude_verified(frame, directory):
                 status = row["review_status"]
                 if status == "akshare_failed":
                     continue
-                if status != "consistent_with_akshare":
+                if status != "consistent_with_akshare" or not matches_reference_return(row):
                     verified.pop(key, None)
                     continue
                 try:

@@ -7,6 +7,7 @@ import pandas as pd
 
 from database.connection import connect
 from database.nav_corrections import UNIT_TOLERANCE, latest_nav, write_nav_changes
+from etl.nav_review_history import matches_reference_return
 
 
 DISCREPANCY = "adj_return_discrepancy"
@@ -17,7 +18,7 @@ PRICE_PRECISION = Decimal("0.0000000001")
 REVIEW_COLUMNS = {
     "ts_code", "nav_date", "prev_date", "ann_date", "review_status", "adj_nav", "prev_adj_nav",
     "unit_nav", "prev_unit_nav", "akshare_unit_nav", "akshare_prev_unit_nav", "akshare_accum_nav",
-    "akshare_prev_accum_nav", "reference_move_pct", "reinvestment_move_pct",
+    "akshare_prev_accum_nav", "reference_move_pct",
 }
 
 
@@ -30,11 +31,8 @@ def _checked_returns(group, history):
             raise ValueError("缺少断点前后的本地净值")
         before, after = pairs[day]
         original = Decimal(row.reference_move_pct) / 100 + 1
-        reinvested = Decimal(row.reinvestment_move_pct) / 100 + 1
-        if not original.is_finite() or not reinvested.is_finite() or min(original, reinvested) <= 0:
+        if not original.is_finite() or original <= 0:
             raise ValueError("AKShare 核验收益无效")
-        if abs(original - reinvested) > RETURN_TOLERANCE:
-            raise ValueError("AKShare 两种分红口径未能核对一致")
         if before[0].isoformat() != row.prev_date or after[5].isoformat() != row.ann_date:
             raise ValueError("原库日期或公告版本已变化")
         if before[3] and after[3] and min(before[3], after[3]) > 0 and abs(after[3] / before[3] - original) <= RETURN_TOLERANCE:
@@ -62,7 +60,11 @@ def _changes(code, group, history):
     if not returns:
         return [], None
     first = min(returns)
-    unresolved = group.loc[~group.review_status.isin([DISCREPANCY, CONSISTENT, MISSING_RETURN])]
+    resolved = group.review_status.isin([DISCREPANCY, MISSING_RETURN])
+    consistent = group.loc[group.review_status.eq(CONSISTENT)]
+    if not consistent.empty:
+        resolved.loc[consistent.index] = consistent.apply(matches_reference_return, axis=1)
+    unresolved = group.loc[~resolved]
     if unresolved.nav_date.eq("").any():
         raise ValueError("存在无法定位日期的未解决异常")
     unresolved = unresolved.loc[unresolved.nav_date.ge(first.isoformat())]

@@ -45,7 +45,7 @@ def _check_interval(row, unit, accum, cash, splits, *, confirmed_cash=None):
             return {**result, "review_status": "dividend_data_conflict"}
         if confirmed:
             result["cash_amount_confirmed"] = True
-    ref_factor = reinvest_factor = unit[end] / unit[prev]
+    ref_factor = unit[end] / unit[prev]
     for day, amount in events.items():
         if day not in unit:
             return {**result, "review_status": "missing_ex_date_nav"}
@@ -53,15 +53,13 @@ def _check_interval(row, unit, accum, cash, splits, *, confirmed_cash=None):
         if before <= amount:
             return {**result, "review_status": "invalid_dividend"}
         ref_factor *= before / (before - amount)
-        reinvest_factor *= 1 + amount / unit[day]
     ref_pct = (ref_factor - 1) * 100
-    reinvest_pct = (reinvest_factor - 1) * 100
-    result.update(reference_move_pct=ref_pct, reinvestment_move_pct=reinvest_pct)
+    result["reference_move_pct"] = ref_pct
     if not row["adj_move_pct"]:
         return {**result, "review_status": "missing_tushare_adj_return"}
     adj_pct = float(row["adj_move_pct"])
     result["adj_minus_reference_pp"] = adj_pct - ref_pct
-    if min(abs(adj_pct - ref_pct), abs(adj_pct - reinvest_pct)) <= RETURN_TOLERANCE_PP:
+    if abs(adj_pct - ref_pct) <= RETURN_TOLERANCE_PP:
         status = "consistent_with_akshare"
     else:
         status = "adj_return_discrepancy"

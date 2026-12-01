@@ -93,6 +93,23 @@ def test_known_dividend_and_weekend_need_no_akshare(tmp_path,monkeypatch):
     assert result['funds'][0]['nav_audit']['missing_open_dates']==[]
 
 
+def test_daily_update_repairs_cash_addition_return_to_ex_date_base(tmp_path, monkeypatch):
+    path = _database(tmp_path)
+    before, day = DAYS[:2]
+    with connect(path) as db:
+        db.execute("""INSERT INTO fund_dividend(ts_code,ann_date,ex_date,div_cash,div_proc)
+                      VALUES (?,?,?,0.2,'实施')""", [CODE, before, day])
+    unit = pd.Series({before: 1, day: 0.88})
+    accum = pd.Series({before: 1, day: 1.08})
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", lambda *_: (unit, accum, {day: 0.2}, set()))
+
+    result = update_funds(Source([(day, 0.88, 1.08, 2.16)]), path, end=day, datasets=["nav"])
+    assert result["status"] == "completed"
+    assert result["funds"][0]["nav_audit"]["corrected_dates"] == [str(day)]
+    with connect(path, read_only=True) as db:
+        assert db.execute("SELECT adj_nav FROM fund_nav WHERE nav_date=?", [day]).fetchone()[0] == Decimal("2.2")
+
+
 def test_update_command_fetches_calendar_and_fills_gap(tmp_path,monkeypatch):
     import sys
     import json

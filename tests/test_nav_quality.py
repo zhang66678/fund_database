@@ -18,6 +18,7 @@ def test_audit_excludes_only_changes_explained_by_verified_events(tmp_path):
         "000006.OF": (0.5, 1, 1),        # 复权收益与已核实折算一致.
         "000007.OF": (0.5, 1, 1.1),      # 复权收益与折算不一致.
         "000008.OF": (0.7, 1, 1),        # 分红记录金额冲突.
+        "000009.OF": (0.8, 1.1, 1.1),    # 仅符合现金加回口径.
     }
     with connect(database) as db:
         initialize(db)
@@ -58,7 +59,11 @@ def test_verified_rows_are_excluded_until_values_or_versions_change(tmp_path):
     assert len(original) == 1
     folder = tmp_path / "nav_audit/reviews"
     folder.mkdir(parents=True)
-    report = original.assign(review_status="consistent_with_akshare")
+    report = original.assign(review_status="consistent_with_akshare", reference_move_pct=0)
+    legacy = report.assign(reference_move_pct=1, reinvestment_move_pct=0)
+    legacy.to_csv(folder / "first.csv", index=False)
+    assert len(audit_nav(database)[0]) == 1
+
     report.to_csv(folder / "first.csv", index=False)
     excluded, _ = audit_nav(database)
     assert excluded.empty and excluded.attrs["verified_excluded"] == 1

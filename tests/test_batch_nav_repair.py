@@ -13,7 +13,8 @@ from scripts import audit_nav
 
 
 @pytest.mark.parametrize("overlaps", [False, True])
-def test_verified_prefix_stops_before_unresolved_interval(tmp_path, overlaps):
+@pytest.mark.parametrize("legacy_consistent", [False, True])
+def test_verified_prefix_stops_before_unresolved_interval(tmp_path, overlaps, legacy_consistent):
     code = "000001.OF"
     days = [date(2026, 6, value) for value in range(1, 6)]
     units = [Decimal(value) for value in ("1", "1.01", "1.02", "1.03", "1.04")]
@@ -29,9 +30,12 @@ def test_verified_prefix_stops_before_unresolved_interval(tmp_path, overlaps):
                  unit_nav=units[2], prev_unit_nav=units[1], adj_nav=old[2], prev_adj_nav=old[1],
                  akshare_unit_nav=units[2], akshare_prev_unit_nav=units[1],
                  akshare_accum_nav=units[2], akshare_prev_accum_nav=units[1],
-                 reference_move_pct=ratio, reinvestment_move_pct=ratio, review_status="adj_return_discrepancy"),
+                 reference_move_pct=ratio, review_status="adj_return_discrepancy"),
             dict(ts_code=code, nav_date=days[4], prev_date=days[1] if overlaps else days[3],
                  review_status="dividend_data_conflict")]
+    if legacy_consistent:
+        rows[-1].update(review_status="consistent_with_akshare", adj_nav=old[4], prev_adj_nav=old[3],
+                        reference_move_pct=1, reinvestment_move_pct=(old[4] / old[3] - 1) * 100)
     review = tmp_path / "review.csv"
     pd.DataFrame(rows).to_csv(review, index=False)
     result = repair_review(path, review, apply=True)
@@ -66,7 +70,7 @@ def test_review_and_apply_corrects_only_verified_breaks(tmp_path, monkeypatch):
                                 unit_nav=units[index], prev_unit_nav=units[index - 1], adj_nav=old[index],
                                 prev_adj_nav=old[index - 1], akshare_unit_nav=units[index], akshare_accum_nav=units[index],
                                 akshare_prev_unit_nav=units[index - 1], akshare_prev_accum_nav=units[index - 1],
-                                reference_move_pct=expected, reinvestment_move_pct=expected,
+                                reference_move_pct=expected,
                                 review_status="adj_return_discrepancy" if code != codes[1] else "akshare_failed"))
     review = tmp_path / "review.csv"
     scan = tmp_path / "scan.csv"
@@ -112,7 +116,7 @@ def test_fill_verified_missing_adjusted_nav_and_continue_series(tmp_path):
                          unit_nav=units[index], prev_unit_nav=units[index - 1], adj_nav=old[index],
                          prev_adj_nav=old[index - 1], akshare_unit_nav=units[index], akshare_accum_nav=units[index],
                          akshare_prev_unit_nav=units[index - 1], akshare_prev_accum_nav=units[index - 1],
-                         reference_move_pct=expected, reinvestment_move_pct=expected,
+                         reference_move_pct=expected,
                          review_status="missing_tushare_adj_return"))
     review = tmp_path / "review.csv"
     pd.DataFrame(rows).to_csv(review, index=False)
@@ -133,3 +137,30 @@ def test_confirmed_cash_amount_resolves_only_the_verified_dividend():
     checked = _check_interval(row, unit, accum, cash, set(), confirmed_cash=cash)
     assert checked['review_status'] == 'consistent_with_akshare' and checked['cash_amount_confirmed']
     assert _check_interval(row, unit, accum, cash, set(), confirmed_cash={day: 0.081})['review_status'] == 'dividend_data_conflict'
+
+
+def test_cash_dividend_uses_ex_date_base_for_review_and_repair(tmp_path):
+    code = "460001.OF"
+    before, day = date(2022, 3, 29), date(2022, 3, 30)
+    unit = pd.Series({before: 0.5994, day: 0.5461})
+    accum = pd.Series({before: 0.5994, day: 0.6282})
+    row = dict(ts_code=code, nav_date=str(day), ann_date=str(day), prev_date=str(before),
+               unit_nav="0.5461", prev_unit_nav="0.5994", adj_nav="1.04804805", prev_adj_nav="1",
+               adj_move_pct="4.804805")
+    result = _check_interval(row, unit, accum, {day: 0.0821}, set())
+    assert result["reference_move_pct"] == pytest.approx(5.567369)
+    assert result["review_status"] == "adj_return_discrepancy"
+
+    database = tmp_path / "funds.duckdb"
+    with connect(database) as db:
+        initialize(db)
+        db.executemany("""INSERT INTO fund_nav(ts_code, nav_date, ann_date, unit_nav, accum_nav, adj_nav)
+                          VALUES (?, ?, ?, ?, ?, ?)""", [
+            (code, before, before, "0.5994", "0.5994", "1"),
+            (code, day, day, "0.5461", "0.6282", "1.04804805"),
+        ])
+    review = tmp_path / "review.csv"
+    pd.DataFrame([{**row, **result}]).to_csv(review, index=False)
+    assert repair_review(database, review, apply=True)[:2] == (1, 1)
+    with connect(database, read_only=True) as db:
+        assert db.execute("SELECT adj_nav FROM fund_nav WHERE nav_date=?", [day]).fetchone()[0] == Decimal("1.0556736903")

@@ -99,8 +99,7 @@ def audit_nav(database, *, codes=None, start=None, end=None, gap_pp=2.0, move_pc
                     WHEN kind = 'split' THEN abs(adj_move_pct - ((unit_nav * amount / prev_unit_nav - 1) * 100))
                     WHEN kind = 'dividend' AND amount < prev_unit_nav
                          AND abs((accum_nav - unit_nav) - (prev_accum_nav - prev_unit_nav) - amount) <= 0.0002 THEN
-                        least(abs(adj_move_pct - ((unit_nav / (prev_unit_nav - amount) - 1) * 100)),
-                              abs(adj_move_pct - (((unit_nav + amount) / prev_unit_nav - 1) * 100)))
+                        abs(adj_move_pct - ((unit_nav / (prev_unit_nav - amount) - 1) * 100))
                     END AS event_gap_pp
                 FROM with_events
             )
