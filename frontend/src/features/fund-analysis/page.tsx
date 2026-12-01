@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { ArrowRight, CalendarDays, ChevronDown, SlidersHorizontal } from "lucide-react"
-import { defaultPreset, emptyRange, FundSearch, presetRange, QueryFeedback, RangeFields, type Preset, type Selection } from "@/components/query-controls"
+import { defaultPreset, emptyRange, FundSearch, presetRange, QueryFeedback, RangeFields, type Preset } from "@/components/query-controls"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { WorkspaceEmpty } from "@/components/workspace-empty"
-import { errorMessage, listBenchmarks, readAnalysis, readCoverage, type DateRange, type Fund, type FundAnalysis } from "@/lib/api"
+import { errorMessage, listBenchmarks, readAnalysis, readCoverage, type DateRange, type Fund, type FundAnalysis, type FundCoverage } from "@/lib/api"
 import { curveOptions, defaultCurves, type Curve } from "./curves"
 import { AnalysisResult } from "./result"
 
@@ -26,7 +26,7 @@ function Choice({ label, checked, onChange }: { label: string; checked: boolean;
 }
 
 export function FundAnalysisPage() {
-  const [selected, setSelected] = useState<Selection | null>(null)
+  const [selected, setSelected] = useState<(Fund & { coverage: FundCoverage | null }) | null>(null)
   const [{ range, preset }, setDates] = useState<{ range: DateRange; preset: Preset }>({ range: emptyRange, preset: defaultPreset })
   const [curves, setCurves] = useState<Curve[]>(defaultCurves)
   const [benchmarks, setBenchmarks] = useState<string[]>([])
@@ -35,6 +35,8 @@ export function FundAnalysisPage() {
   const [submitted, setSubmitted] = useState<{ range: DateRange; curves: Curve[]; benchmarks: string[]; result: FundAnalysis } | null>(null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState("")
+  const coverage = selected?.coverage
+  const unavailable = selected !== null && coverage === null
   const modified = !!submitted && (
     selected?.code !== submitted.result.fund.code || range.start_date !== submitted.range.start_date
     || range.end_date !== submitted.range.end_date || !sameOptions(curves, submitted.curves)
@@ -49,32 +51,38 @@ export function FundAnalysisPage() {
   }, [])
 
   async function select(fund: Fund) {
-    const coverage = await readCoverage(fund.code)
-    setSelected({ ...fund, coverage })
-    function clamp(date: string) {
+    const bounds = await readCoverage(fund.code)
+    setSelected({ ...fund, coverage: bounds })
+    setError("")
+    if (!bounds) {
+      setDates({ range: emptyRange, preset: defaultPreset })
+      setSubmitted(null)
+      return
+    }
+    const clamp = (date: string) => {
       if (!date) return date
-      if (date < coverage.start_date) return coverage.start_date
-      return date > coverage.end_date ? coverage.end_date : date
+      if (date < bounds.start_date) return bounds.start_date
+      return date > bounds.end_date ? bounds.end_date : date
     }
     setDates(({ range, preset }) => ({
       preset,
       range: preset === "自定义"
         ? { start_date: clamp(range.start_date), end_date: clamp(range.end_date) }
-        : presetRange(preset, coverage),
+        : presetRange(preset, bounds),
     }))
   }
 
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selected || running) return
-    if (range.start_date > range.end_date || (!curves.length && !benchmarks.length)) {
+    if (!selected || !coverage || running) return
+    if (range.start_date > range.end_date || (!coverage.money_market && !curves.length && !benchmarks.length)) {
       setError(range.start_date > range.end_date ? "开始日期不能晚于结束日期。" : "请至少选择一条曲线或一个宽基指数。")
       return
     }
     setRunning(true)
     setError("")
     try {
-      const codes = catalog.filter((item) => benchmarks.includes(item.code)).map((item) => item.code)
+      const codes = coverage.money_market ? [] : catalog.filter((item) => benchmarks.includes(item.code)).map((item) => item.code)
       const result = await readAnalysis(selected.code, range, codes)
       setSubmitted({ range, curves, benchmarks, result })
     } catch (error) {
@@ -96,22 +104,22 @@ export function FundAnalysisPage() {
               {selected ? (
                 <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <b className="font-medium text-foreground">{selected.name}</b>
-                  <span className="inline-flex items-center gap-1"><CalendarDays aria-hidden="true" className="size-3" />净值覆盖 {selected.coverage.start_date} 至 {selected.coverage.end_date}</span>
+                  {coverage ? <span className="inline-flex items-center gap-1"><CalendarDays aria-hidden="true" className="size-3" />{coverage.money_market ? "收益覆盖" : "净值覆盖"} {coverage.start_date} 至 {coverage.end_date}</span> : null}
                 </p>
               ) : null}
             </div>
             <form id="analysis-query" onSubmit={analyze} className="flex flex-wrap items-end gap-2">
               <div className="w-full sm:w-auto">
-                <RangeFields coverage={selected?.coverage ?? null} range={range} preset={preset}
+                <RangeFields coverage={coverage ?? null} range={range} preset={preset}
                   onChange={(range, preset) => setDates({ range, preset })} />
               </div>
-              <Button type="submit" className="w-full sm:w-auto" disabled={!selected || running || !range.start_date || !range.end_date}>
+              <Button type="submit" className="w-full sm:w-auto" disabled={!coverage || running || !range.start_date || !range.end_date}>
                 {running ? "查询中…" : "查询"}
                 <ArrowRight aria-hidden="true" />
               </Button>
             </form>
           </div>
-          <details className="group mt-3 border-t pt-2">
+          {unavailable || coverage?.money_market ? null : <details className="group mt-3 border-t pt-2">
             <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
               <SlidersHorizontal aria-hidden="true" className="size-4 text-primary" />
               曲线与宽基
@@ -133,12 +141,16 @@ export function FundAnalysisPage() {
                 </div>
               </fieldset>
             </div>
-          </details>
+          </details>}
         </CardContent>
       </Card>
-      <QueryFeedback modified={modified && !running} error={error} />
-      {submitted ? <AnalysisResult result={submitted.result} requested={submitted.range} curves={submitted.curves} catalog={catalog} /> : (
-        <WorkspaceEmpty mode="analysis" picked={selected ? 1 : 0} busy={running} />
+      <QueryFeedback modified={!unavailable && modified && !running} error={unavailable ? "" : error} />
+      {unavailable ? (
+        <Card className="py-0 shadow-none">
+          <CardContent role="status" className="px-5 py-8 text-sm text-muted-foreground">暂无本地收益数据。</CardContent>
+        </Card>
+      ) : submitted ? <AnalysisResult result={submitted.result} requested={submitted.range} curves={submitted.curves} catalog={catalog} /> : (
+        <WorkspaceEmpty mode="analysis" picked={selected ? 1 : 0} busy={running} money={coverage?.money_market} />
       )}
     </>
   )

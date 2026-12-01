@@ -141,6 +141,8 @@ export function FundComparisonPage() {
     setAdding(true)
     try {
       const bounds = await readCoverage(fund.code)
+      if (!bounds) throw new Error("这只基金暂无本地数据。")
+      if (bounds.money_market) throw new Error("请在基金分析页查看货币基金的每万份收益和七日年化收益率。")
       changeFunds([...funds, { ...fund, coverage: bounds }])
     } finally {
       setAdding(false)

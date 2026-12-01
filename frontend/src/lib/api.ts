@@ -8,6 +8,16 @@ export interface DateRange {
   end_date: string
 }
 
+export interface FundCoverage extends DateRange {
+  money_market?: boolean
+}
+
+export interface MoneyYieldPoint {
+  yield_date: string
+  income_per_10000: number | null
+  annualized_7d: number | null
+}
+
 export interface SearchResult {
   funds: Fund[]
   truncated: boolean
@@ -91,6 +101,7 @@ export interface PeerReturns {
 export interface FundAnalysis {
   fund: Fund
   actual_range: DateRange | null
+  money_yield?: MoneyYieldPoint[] | null
   nav: Array<{
     nav_date: string
     unit_nav: number | null
@@ -131,7 +142,7 @@ export function searchFunds(keyword: string) {
 }
 
 export function readCoverage(code: string) {
-  return get<DateRange>(`/funds/${encodeURIComponent(code)}/coverage`)
+  return get<FundCoverage | null>(`/funds/${encodeURIComponent(code)}/coverage`)
 }
 
 export function listBenchmarks() {
@@ -139,7 +150,7 @@ export function listBenchmarks() {
 }
 
 export function readAnalysis(code: string, range: DateRange, benchmarks: string[]) {
-  const params = new URLSearchParams({ ...range })
+  const params = new URLSearchParams({ start_date: range.start_date, end_date: range.end_date })
   for (const benchmark of benchmarks) params.append("benchmarks", benchmark)
   return get<FundAnalysis>(`/funds/${encodeURIComponent(code)}/analysis?${params}`)
 }

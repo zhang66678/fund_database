@@ -2,9 +2,9 @@ import { useId, useState, type FormEvent } from "react"
 import { AlertCircle, Clock3, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { errorMessage, searchFunds, type DateRange, type Fund, type SearchResult } from "@/lib/api"
+import { errorMessage, searchFunds, type DateRange, type Fund, type FundCoverage, type SearchResult } from "@/lib/api"
 
-export type Selection = Fund & { coverage: DateRange }
+export type Selection = Fund & { coverage: FundCoverage }
 const presets = [["近1个月", 1], ["近3个月", 3], ["近6个月", 6], ["近1年", 12], ["近3年", 36], ["全部", 0]] as const
 export type Preset = typeof presets[number][0] | "自定义"
 export const defaultPreset = "近1年"

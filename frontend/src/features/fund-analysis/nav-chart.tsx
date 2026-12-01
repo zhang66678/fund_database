@@ -7,7 +7,7 @@ import {
 } from "echarts/components"
 import { init, use, type ComposeOption, type EChartsType } from "echarts/core"
 import { CanvasRenderer } from "echarts/renderers"
-import type { DateRange, FundAnalysis, FundComparison } from "@/lib/api"
+import type { DateRange, FundAnalysis, FundComparison, MoneyYieldPoint } from "@/lib/api"
 import { comparisonColors, curveOptions, type Curve } from "./curves"
 
 use([LineChart, CanvasRenderer, DataZoomSliderComponent, GridComponent, LegendPlainComponent, TooltipComponent])
@@ -192,6 +192,20 @@ export default memo(function NavChart({ result, range, curves }: { result: FundA
   if (!chart.series.length) return <p className="mt-3 text-sm text-muted-foreground">所选曲线在此区间内暂无可展示数据。</p>
   return <Chart options={chart.options} series={chart.series} label="基金净值与收益走势" drawdown={chart.lowerPanel} />
 })
+
+export function MoneyYieldChart({ points, range }: { points: MoneyYieldPoint[]; range: DateRange }) {
+  const { options, series } = useMemo(() => {
+    const income = points.some((point) => point.income_per_10000 != null)
+    const annualized = points.some((point) => point.annualized_7d != null)
+    const series: LineSeriesOption[] = []
+    if (income) series.push(line("每万份收益（元）", "#254fd2",
+      points.map((point) => [Date.parse(point.yield_date), point.income_per_10000]), 0, false))
+    if (annualized) series.push(line("七日年化收益率", "#94611e",
+      points.map((point) => [Date.parse(point.yield_date), point.annualized_7d]), Number(income), true))
+    return { series, options: chartOptions(range, series, { nav: income, returns: annualized, drawdown: false }) }
+  }, [points, range])
+  return <Chart options={options} series={series} label="货币基金每万份收益与七日年化收益率走势" />
+}
 
 export function ComparisonChart({ result }: { result: FundComparison }) {
   const { series, options } = useMemo(() => {
