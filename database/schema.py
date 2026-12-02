@@ -32,6 +32,10 @@ TABLES = {
                     "annualized_7d": "DECIMAL(24,10)"},
         "key": ("ts_code", "yield_date"),
     },
+    "fund_nav_local_adjustment": {
+        "columns": {"ts_code": "VARCHAR", "anchor_date": "DATE"},
+        "key": ("ts_code",),
+    },
     "fund_dividend": {
         "columns": {"ts_code": "VARCHAR", "ann_date": "DATE", "div_proc": "VARCHAR",
                     "record_date": "DATE", "ex_date": "DATE", "pay_date": "DATE",
@@ -68,3 +72,4 @@ def initialize(connection) -> None:
         check = {"trade_calendar": ", CHECK (is_open IN (0, 1))",
                  "fund_split": ", CHECK (split_ratio IS NOT NULL AND split_ratio > 0)"}.get(table, "")
         connection.execute(f'CREATE TABLE IF NOT EXISTS "{table}" ({columns}, PRIMARY KEY ({key}){check})')
+                 "fund_nav_local_adjustment": ", CHECK (anchor_date IS NOT NULL)",

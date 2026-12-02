@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from database.connection import connect
+from database.schema import initialize
 
 
 UNIT_TOLERANCE = Decimal("0.0001")
@@ -71,13 +72,15 @@ def write_nav_changes(db, database, changes, *, scope, source_file):
     return backup
 
 
-def save_corrections(database, code, reviewed, *, source, source_file, apply=False):
+def save_corrections(database, code, reviewed, *, source, source_file, apply=False, local_adjusted=False):
     with connect(database, read_only=not apply) as db:
         if apply:
             db.execute("BEGIN TRANSACTION")
         latest = latest_nav(db, code)
         base = [row[:5] for row in latest]
         closed_days = validate_series(base, reviewed)
+        if local_adjusted and (latest[-1][0] not in reviewed or source == "tushare_revised"):
+            raise ValueError("本地复权标签需要已核实的本地计算序列覆盖最后净值日")
         matched = len(base) - closed_days
         changes = [(code, day, ann_date, unit, adj, reviewed[day][1], source)
                    for day, unit, _, adj, _, ann_date in latest
@@ -85,6 +88,12 @@ def save_corrections(database, code, reviewed, *, source, source_file, apply=Fal
         backup = None
         if apply and changes:
             backup = write_nav_changes(db, database, changes, scope=code, source_file=source_file)
+        if apply and local_adjusted:
+            initialize(db)
+            db.execute("""
+                INSERT INTO fund_nav_local_adjustment VALUES (?,?)
+                ON CONFLICT (ts_code) DO UPDATE SET anchor_date=excluded.anchor_date
+            """, [code, latest[-1][0]])
         if apply:
             db.execute("COMMIT")
     return {"rows": matched, "changes": len(changes), "closed_dates_without_correction": closed_days,

@@ -119,6 +119,8 @@ def main():
     parser.add_argument("--database", type=Path, default=DATABASE_PATH)
     parser.add_argument("--file", type=Path, help="已人工核对的完整修正 CSV")
     parser.add_argument("--apply", action="store_true", help="备份原值并写入 fund_nav")
+    parser.add_argument("--local-adjusted", action="store_true",
+                        help="确认修正文件为本地计算的完整复权序列, 后续按单位净值接续")
     parser.add_argument("--end-date", type=date.fromisoformat, default=date.today())
     parser.add_argument("--output", type=Path, help="取数阶段输出候选 CSV")
     args = parser.parse_args()
@@ -126,6 +128,8 @@ def main():
         parser.error("--file 需要搭配 --code")
     if args.apply and not (args.file or args.review):
         parser.error("--apply 需要 --review 或 --file")
+    if args.local_adjusted and not (args.code and args.file and args.apply):
+        parser.error("--local-adjusted 需要 --code、--file 和 --apply")
     try:
         if not args.database.is_file():
             raise ValueError("指定数据库不存在")
@@ -148,7 +152,7 @@ def main():
             frame = pd.read_csv(args.file, dtype=str, keep_default_na=False, encoding="utf-8-sig")
             rows, source = _series(frame, code)
             result = save_corrections(args.database, code, rows, source=source, source_file=str(args.file.resolve()),
-                                      apply=args.apply)
+                                      apply=args.apply, local_adjusted=args.local_adjusted)
             action = "已写入原表" if args.apply else "预览"
             print(f"{code} {action}, 匹配原表 {result['rows']} 条, 修正 {result['changes']} 条, "
                   f"仅参考源有净值 {result['reference_only_dates']} 日, "
