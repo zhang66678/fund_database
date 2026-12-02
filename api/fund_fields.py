@@ -6,7 +6,8 @@ BASIC = ('ts_code,name,management,custodian,fund_type,found_date,due_date,list_d
          'min_amount,exp_return,benchmark,status,invest_type,type,trustee,'
          'purc_startdate,redm_startdate,market')
 
-NAV_FIELDS = 'ts_code,ann_date,nav_date,unit_nav,accum_nav,adj_nav,accum_div'
+UNIT_NAV_FIELDS = 'ts_code,ann_date,nav_date,unit_nav'
+NAV_FIELDS = UNIT_NAV_FIELDS + ',accum_nav,adj_nav,accum_div'
 ADJ_FIELDS = 'ts_code,trade_date,adj_factor'
 DIV_FIELDS = 'ts_code,ann_date,div_proc,record_date,ex_date,pay_date,div_cash,net_ex_date,account_date'
 MANAGER_FIELDS = 'ts_code,ann_date,name,begin_date,end_date,edu,resume'

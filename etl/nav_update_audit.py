@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pandas as pd
+from duckdb import InterruptException
 
 from database.connection import ROOT
 from database.repository import uses_money_yield
@@ -74,15 +75,21 @@ def _calendar(connection, source, start, cutoff, context, required):
                 raise ValueError("交易日历不完整")
             write_batch(connection, {"trade_calendar": frame})
             rows.update(zip(frame.cal_date, frame.is_open))
+    except InterruptException:
+        raise
     except Exception as exc:
         context["error"] = str(exc)[:250]
     return rows
 
 
-def _local_reference(connection, code, rows, details):
+def _local_reference(connection, code, rows, details, *, incremental_dividends=False):
     dividend = details.get("fund_dividend")
-    if dividend is None:
-        dividend = connection.execute("SELECT ex_date, net_ex_date, div_cash, div_proc FROM fund_dividend WHERE ts_code=?", [code]).fetchdf()
+    if dividend is None or incremental_dividends:
+        columns = ["ann_date", "ex_date", "net_ex_date", "div_cash", "div_proc"]
+        stored = connection.execute("SELECT " + ",".join(columns) + " FROM fund_dividend WHERE ts_code=?", [code]).fetchall()
+        local = pd.DataFrame(stored, columns=columns)
+        dividend = local if dividend is None else pd.concat([local, dividend[columns]], ignore_index=True).drop_duplicates(
+            ["ann_date", "ex_date", "div_proc"], keep="last")
     cash = {}
     for item in dividend.to_dict("records"):
         if item.get("div_proc") not in ("实施", "implemented") or not item.get("div_cash") or item["div_cash"] <= 0:
@@ -135,15 +142,50 @@ def _pending_disclosure_dates(missing, latest_nav_day, completed_through, calend
     return tail
 
 
+def _calculated_adj_nav(previous, current, cash, splits):
+    """以前一笔有效复权净值为基准, 按已确认的权益事件接续."""
+    if not current or not current["unit_nav"] or current["unit_nav"] <= 0:
+        raise ValueError("缺少有效单位净值, 无法计算复权净值")
+    if not previous or not previous["adj_nav"] or previous["adj_nav"] <= 0 or not previous["unit_nav"] or previous["unit_nav"] <= 0:
+        raise ValueError("缺少有效的前一笔单位或复权净值")
+    day = current["nav_date"]
+    start = previous["nav_date"]
+    events = [(d, Decimal(str(value))) for d, value in cash.items() if start < d <= day]
+    conversions = [(d, ratio) for d, ratio in splits.items() if start < d <= day]
+    if len(events) + len(conversions) > 1 or any(d != day for d, _ in events + conversions):
+        raise ValueError("净值区间有多笔权益事件或缺少事件日单位净值")
+    amount = events[0][1] if events else Decimal(0)
+    ratio = conversions[0][1] if conversions else Decimal(1)
+    if not amount.is_finite() or not 0 <= amount < previous["unit_nav"]:
+        raise ValueError("本地分红金额冲突或无效")
+    if ratio is None or not ratio.is_finite() or ratio <= 0:
+        raise ValueError("份额折算比例缺失或冲突")
+    gain = current["unit_nav"] * ratio / (previous["unit_nav"] - amount)
+    if not events and not conversions and abs(gain - 1) >= Decimal(".20"):
+        raise ValueError("单位净值大幅涨跌且缺少可核实的权益事件")
+    return (previous["adj_nav"] * gain).quantize(PRECISION)
+
+
 def audit_update(connection, prepared, *, end, source, calendar_context):
     """本地审核在主线程执行, 需要 AKShare 时交出请求并等待结果后续审."""
     record, frames, details = prepared
     if "fund_nav" not in frames:
         return
+    local_adjustment = record.get("local_adj_nav", False)
+    online_splits = frames.pop("_split_ratios", {})
+    if local_adjustment and record.get("details", {}).get("fund_dividend", {}).get("status") not in ("ok", "empty"):
+        frames.pop("fund_nav")
+        message = "分红数据本轮未通过复核, 暂缓计算复权净值"
+        record.update(status="partial", nav_audit={"error": message})
+        logging.warning("净值审核未完成 %s: %s", record["code"], message)
+        return
     incoming = frames["fund_nav"].copy()
     code = record["code"]
     start = date.fromisoformat(record["start"])
-    basic = connection.execute("SELECT found_date, due_date, delist_date, fund_type FROM fund_basic WHERE ts_code=?", [code]).fetchone()
+    basic = connection.execute("""
+        SELECT found_date, due_date, delist_date, fund_type, purc_startdate, redm_startdate
+        FROM fund_basic WHERE ts_code=?
+    """, [code]).fetchone()
     completed_through = calendar_context["completed_through"]
     cutoff = min(end, completed_through)
     terminal = [d for d in basic[1:3] if d is not None] if basic else []
@@ -161,6 +203,9 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     rows = dict(local)
     for row in incoming.sort_values("ann_date").to_dict("records"):
         if row["nav_date"] not in rows or row["ann_date"] >= rows[row["nav_date"]]["ann_date"]:
+            old = local.get(row["nav_date"])
+            if local_adjustment and old and row["unit_nav"] == old["unit_nav"]:
+                row.update(accum_nav=old["accum_nav"], accum_div=old["accum_div"])
             rows[row["nav_date"]] = row
     required = set(pd.date_range(start, cutoff).date) if start <= cutoff else set()
     calendar = _calendar(connection, source, start, cutoff, calendar_context, required)
@@ -173,6 +218,10 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
         expected - rows.keys(), latest_nav_day, completed_through, calendar,
         _disclosure_rule(code, record.get("name"), basic[3] if basic else None, calendar_context),
     )
+    if basic and basic[0]:
+        # 首次开放前至少每周披露一次, 成立首周内不要求逐个开市日都有净值.
+        first_daily = min([basic[0] + timedelta(days=7), *(d for d in basic[4:] if d is not None)])
+        pending = sorted(set(pending) | {day for day in expected - rows.keys() if basic[0] <= day < first_daily})
     expected.difference_update(pending)
     summary = {"missing_open_dates": list(map(str, sorted(expected - rows.keys()))),
                "pending_disclosure_dates": list(map(str, pending)),
@@ -181,6 +230,16 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     if calendar_context.get("error") or required - calendar.keys():
         summary["calendar_error"] = calendar_context.get("error") or "交易日历未覆盖审核区间"
     local_reference = None
+    if local_adjustment:
+        _, _, cash, _ = _local_reference(connection, code, rows, details,
+                                         incremental_dividends="start" in record["details"]["fund_dividend"])
+        splits = dict(connection.execute("SELECT event_date,split_ratio FROM fund_split WHERE ts_code=?", [code]).fetchall())
+        for split_day, ratio in online_splits.items():
+            stored_ratio = splits.get(split_day)
+            if ratio is not None and stored_ratio is not None and abs(stored_ratio-ratio) > Decimal(".0001"):
+                splits[split_day] = None
+            elif stored_ratio is None:
+                splits[split_day] = ratio
     reference = None
     previous = None
     scale = Decimal(1)
@@ -193,14 +252,25 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
             continue
         bad = current is None or not current["unit_nav"] or current["unit_nav"] <= 0 or not current["adj_nav"] or current["adj_nav"] <= 0
         adjusted = None
-        if not bad:
+        if local_adjustment:
+            try:
+                adjusted = _calculated_adj_nav(previous, current, cash, splits)
+            except (ValueError, ArithmeticError) as exc:
+                summary["unresolved"].append({"nav_date": str(day), "reason": str(exc)})
+                unresolved_from = day
+                break
+            bad = False
+        elif not bad:
             adjusted = (current["adj_nav"] * scale).quantize(PRECISION)
             if previous and previous["adj_nav"] and previous["adj_nav"] > 0 and previous["unit_nav"] and previous["unit_nav"] > 0:
                 gap = abs(adjusted / previous["adj_nav"] - current["unit_nav"] / previous["unit_nav"])
                 if gap >= GAP_TOLERANCE:
                     check = _interval(previous, {**current, "adj_nav": adjusted})
                     if local_reference is None:
-                        local_reference = _local_reference(connection, code, rows, details)
+                        local_reference = _local_reference(
+                            connection, code, rows, details,
+                            incremental_dividends="start" in record.get("details", {}).get("fund_dividend", {}),
+                        )
                     bad = _check_interval(check, *local_reference)["review_status"] != "consistent_with_akshare"
         if bad:
             try:
@@ -259,6 +329,11 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
     corrected_days = set(summary["corrected_dates"])
     approved = [r for day,r in updates.items() if day in incoming_days or day not in local or str(day) in corrected_days]
     frames["fund_nav"] = pd.concat([incoming, pd.DataFrame(approved, columns=columns)], ignore_index=True)
+    if local_adjustment:
+        new_splits = [(code, day, ratio) for day, ratio in online_splits.items()
+                      if day in updates and ratio is not None and splits[day] == ratio]
+        if new_splits:
+            frames["fund_split"] = pd.DataFrame(new_splits, columns=list(TABLES["fund_split"]["columns"]))
     if summary["unresolved"] or summary.get("calendar_error"):
         record["status"] = "partial"
         logging.warning("净值审核未完成 %s: %s", code, summary["unresolved"] or summary.get("calendar_error"))

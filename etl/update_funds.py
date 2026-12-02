@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 
 import pandas as pd
+from duckdb import InterruptException
 
 from database.connection import DATABASE_PATH, connect
 from database.repository import PEER_CATEGORY_SOURCE
@@ -16,12 +17,13 @@ from database.writer import calendar_last_date, update_targets, write_batch
 from etl.import_snapshot import normalize
 from etl.nav_update_audit import audit_update, review_reference
 from etl.dividend_update_audit import audit_dividends, review_dividends
-from etl.update_fund_data import fetch_fund_update, save_fund_update
+from etl.update_fund_data import fetch_dividend_windows, fetch_fund_update, fetch_manager_batches, save_fund_update
 from etl.update_scope import NAV_STATES, REFRESH_DAYS, fetch_updates
 
 
 DATASETS = ("basic", "nav", "money", "dividend", "manager", "asset", "calendar")
 MAX_AKSHARE_WORKERS = 4
+DIVIDEND_CHECKPOINT_BATCH = 100
 
 
 def _advance_audit(prepared, advance):
@@ -29,20 +31,42 @@ def _advance_audit(prepared, advance):
         return advance()
     except StopIteration:
         return None
+    except InterruptException as exc:
+        logging.warning("审核中断 %s: %s", prepared[0]["code"], exc)
+        raise KeyboardInterrupt from exc
     except Exception as exc:
+        logging.warning("净值审核未完成 %s: %s", prepared[0]["code"], str(exc)[:250])
         prepared[1].pop("fund_nav", None)
+        prepared[1].pop("_split_ratios", None)
         prepared[0].update(status="partial", nav_audit={"error": str(exc)[:250]})
         return None
 
 
-def _save_results(connection, results, *, end, source, calendar_context, akshare_workers, total):
+def _save_results(connection, results, *, end, source, calendar_context, akshare_workers, total, dividend_end):
     """后台取 AKShare 证据, 本地审核和写库仍在主线程."""
     saved, pending = {}, {}
+    checked = []
+
+    def save_dividend_checkpoints():
+        if checked:
+            connection.execute("""
+                INSERT INTO fund_dividend_sync
+                SELECT unnest(?), ?
+                ON CONFLICT (ts_code) DO UPDATE SET checked_through =
+                    greatest(fund_dividend_sync.checked_through, excluded.checked_through)
+            """, [checked, dividend_end])
+            checked.clear()
 
     def save(index, prepared):
         record = save_fund_update(connection, prepared)
         saved[index] = record
-        logging.info("更新进度 %s/%s code=%s", len(saved), total, record["code"])
+        if dividend_end is not None:
+            dividend = record.get("details", {}).get("fund_dividend", {})
+            if dividend.get("status") in ("ok", "empty") and "counts" in dividend and not record.get("nav_audit", {}).get("error"):
+                checked.append(record["code"])
+                if len(checked) >= DIVIDEND_CHECKPOINT_BATCH:
+                    save_dividend_checkpoints()
+        logging.info("更新进度 %s/%s code=%s status=%s", len(saved), total, record["code"], record["status"])
 
     def save_ready(*, block=False):
         done = wait(pending, return_when=FIRST_COMPLETED).done if block else [task for task in pending if task.done()]
@@ -78,6 +102,7 @@ def _save_results(connection, results, *, end, source, calendar_context, akshare
             logging.info("Tushare 取数结束, 等待 %s 只基金完成 AKShare 复核", len(pending))
         while pending:
             save_ready(block=True)
+    save_dividend_checkpoints()
     return [saved[index] for index in range(len(saved))]
 
 
@@ -88,12 +113,12 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
                  nav_state: str = "all", akshare_workers: int = 1, disclosure_overrides=None) -> dict:
     """默认从每只基金最后净值日前回看 7 天, 补上停更期间的数据.
 
-    基础资料, 分红和经理每次重新获取; 净值和资产按各自最新日期补更.
+    净值和资产按各自最新日期补更, 分红按已检查日期补更, 经理批量取完整任职记录.
     基础资料与净值共同提交, 分红, 经理和资产各自提交并记录失败.
     净值和资产缺少公告日期时隔离原始行, 合格记录继续入库, 本轮标记 partial.
     datasets 不传时更新全部, 指定时只请求和写入选中的数据.
     codes 不传时更新全库, 指定时仅处理库内匹配的基金, 未入库代码报错.
-    full_history 对选中的净值, 资产和日历复查全部历史.
+    full_history 对选中的净值, 分红, 资产和日历复查全部历史.
     workers 控制并发取数数量, 有界预取, 数据库仍在主线程串行写入.
     akshare_workers 单独控制复核并发, 为 0 时暂缓异常日期起的写入.
     nav_state 可选 all/existing/missing, 按任务开始时是否有净值筛选基金.
@@ -164,6 +189,8 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
                 calendar, _ = normalize("trade_calendar", pd.concat(parts, ignore_index=True))
                 summary["calendar"] = write_batch(connection, {"trade_calendar": calendar})["trade_calendar"]
                 logging.info("trade_calendar: %s", summary["calendar"])
+            except InterruptException as exc:
+                raise KeyboardInterrupt from exc
             except Exception as exc:
                 summary["calendar"] = {"error": str(exc)}
                 summary["status"] = "partial"
@@ -175,11 +202,27 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
         asset_dates = dict(connection.execute(
             "SELECT ts_code, max(nav_date) FROM fund_asset GROUP BY ts_code"
         ).fetchall()) if "asset" in selected else {}
+        codes_to_fetch = [target[0] for target in targets]
+        dividend_end = min(end, today)
+        local_anchors = dict(connection.execute("SELECT ts_code,anchor_date FROM fund_nav_local_adjustment").fetchall()) if "nav" in selected else {}
+        nav_ends = dict(connection.execute("""
+            SELECT ts_code, least(due_date, delist_date) FROM fund_basic
+            WHERE due_date IS NOT NULL OR delist_date IS NOT NULL
+        """).fetchall()) if {"nav", "money"} & selected else {}
+        dividends = {}
+        if ("dividend" in selected or local_anchors) and not full_history:
+            checked = dict(connection.execute("SELECT ts_code, checked_through FROM fund_dividend_sync").fetchall())
+            starts = {code: min(checked[code], dividend_end) - timedelta(days=refresh_days - 1)
+                      for code in codes_to_fetch if code in checked and ("dividend" in selected or code in local_anchors)}
+            dividends = fetch_dividend_windows(source, starts, dividend_end, workers)
+        managers = fetch_manager_batches(source, codes_to_fetch, workers) if "manager" in selected else {}
         fetch = partial(fetch_fund_update, source, end=end, refresh_days=refresh_days,
                         full_history=full_history, datasets=selected, rejected_dir=rejected_dir)
 
         def prepare(target):
-            return fetch(target, asset_dates.get(target[0]))
+            code = target[0]
+            return fetch(target, asset_dates.get(code), dividends=dividends.get(code), manager=managers.get(code),
+                         local_nav_anchor=local_anchors.get(code), nav_end=nav_ends.get(code))
 
         calendar_context = {}
         if "nav" in selected:
@@ -196,7 +239,8 @@ def update_funds(source, database_path: Path = DATABASE_PATH, *,
 
         summary["funds"] = _save_results(connection, fetch_updates(prepare, targets, workers), end=end,
                                          source=source, calendar_context=calendar_context,
-                                         akshare_workers=akshare_workers, total=len(targets))
+                                         akshare_workers=akshare_workers, total=len(targets),
+                                         dividend_end=dividend_end if "dividend" in selected or local_anchors else None)
         if any(record["status"] in ("failed", "partial") for record in summary["funds"]):
             summary["status"] = "partial"
         if "nav" in selected:

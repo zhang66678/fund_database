@@ -21,7 +21,7 @@ def main() -> int:
     parser.add_argument("--end-date", type=date.fromisoformat, default=date.today())
     parser.add_argument("--datasets", nargs="+", choices=DATASETS,
                         help="指定更新条目, 可选多个; 不指定时更新全部")
-    parser.add_argument("--full-history", action="store_true", help="对所选净值, 资产或日历复查全部历史")
+    parser.add_argument("--full-history", action="store_true", help="对所选净值, 分红, 资产或日历复查全部历史")
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 17), metavar="1-16",
                         help="并发取数线程数, 默认 1; 数据库仍由主线程写入")
     parser.add_argument("--akshare-workers", type=int, default=1, choices=range(MAX_AKSHARE_WORKERS + 1),
@@ -72,6 +72,9 @@ def main() -> int:
             logging.info("待 AKShare 复核: %s 只, 清单 %s", len(deferred), batch)
         path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         return int(summary["status"] != "completed")
+    except KeyboardInterrupt:
+        logging.warning("更新已中止, 已提交的记录保留")
+        return 130
     except Exception as exc:
         logging.error("Update failed: %s", exc)
         return 1

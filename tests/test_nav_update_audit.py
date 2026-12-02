@@ -21,7 +21,8 @@ def _database(tmp_path):
     path = tmp_path / "daily.duckdb"
     with connect(path) as db:
         initialize(db)
-        db.execute("INSERT INTO fund_basic(ts_code,found_date,fund_type) VALUES (?,?,'混合型')", [CODE, DAYS[0]])
+        db.execute("INSERT INTO fund_basic(ts_code,found_date,purc_startdate,fund_type) VALUES (?,?,?,'混合型')",
+                   [CODE, DAYS[0], DAYS[0]])
         db.execute("INSERT INTO fund_nav VALUES (?,?,?,1,1,2,NULL)", [CODE, DAYS[0], DAYS[0]])
         db.executemany("INSERT INTO trade_calendar VALUES ('SSE',?,1)", [(day,) for day in DAYS])
     return path
@@ -41,6 +42,46 @@ class Source:
         return pd.DataFrame([dict(ts_code=params["ts_code"],nav_date=day.strftime('%Y%m%d'),ann_date=day.strftime('%Y%m%d'),
                                   unit_nav=str(unit),accum_nav=str(accum),adj_nav=str(adj))
                              for day,unit,accum,adj in self.rows],columns=fields.split(','))
+
+
+def test_locally_adjusted_nav_fetches_units_and_applies_cash_dividend(tmp_path, monkeypatch):
+    from api.fund_fields import UNIT_NAV_FIELDS
+
+    path = _database(tmp_path)
+    with connect(path) as db:
+        db.execute("INSERT INTO fund_nav_local_adjustment VALUES (?,?)", [CODE, DAYS[0]])
+        db.execute("UPDATE fund_basic SET due_date=? WHERE ts_code=?", [DAYS[1], CODE])
+
+    class UnitSource(Source):
+        def query(self, endpoint, fields, **params):
+            if endpoint == "fund_div":
+                rows = [] if params["offset"] else [
+                    dict(ts_code=CODE, ann_date="20200101", record_date="20200102", ex_date="20200102",
+                         pay_date="20200102", net_ex_date="20200102", div_cash="0.2", div_proc="实施")
+                ]
+                return pd.DataFrame(rows, columns=fields.split(','))
+            assert fields == UNIT_NAV_FIELDS
+            assert params["start_date"] == params["end_date"] == "20200102"
+            return super().query(endpoint, fields, **params)
+
+    monkeypatch.setattr("etl.update_fund_data.fetch_split_ratios", lambda code: {})
+    result = update_funds(UnitSource([(DAYS[1], .82, 1.02, 0)]), path, end=DAYS[2], datasets=["nav"])
+    assert result["status"] == "completed"
+    with connect(path, read_only=True) as db:
+        assert db.execute("SELECT nav_date, accum_nav, adj_nav FROM fund_nav ORDER BY nav_date").fetchall() == [
+            (DAYS[0], Decimal(1), Decimal(2)), (DAYS[1], None, Decimal("2.05"))
+        ]
+
+
+def test_new_fund_first_week_before_open_does_not_require_daily_nav(tmp_path, monkeypatch):
+    path = _database(tmp_path)
+    with connect(path) as db:
+        db.execute("UPDATE fund_basic SET purc_startdate=NULL")
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", lambda *_: pytest.fail("成立首周无需逐日复核"))
+    result = update_funds(Source([]), path, end=DAYS[2], datasets=["nav"])
+    summary = result["funds"][0]["nav_audit"]
+    assert summary["pending_disclosure_dates"] == [str(d) for d in DAYS[1:]]
+    assert not summary["missing_open_dates"]
 
 
 @pytest.mark.parametrize("case", ["normal", "jump", "missing", "akshare_failure", "conflict", "late_failure"])

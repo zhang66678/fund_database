@@ -42,6 +42,10 @@ TABLES = {
                     "div_cash": "DECIMAL(24,10)", "net_ex_date": "DATE", "account_date": "DATE"},
         "key": ("ts_code", "ann_date", "ex_date", "div_proc"),
     },
+    "fund_dividend_sync": {
+        "columns": {"ts_code": "VARCHAR", "checked_through": "DATE"},
+        "key": ("ts_code",),
+    },
     "fund_split": {
         "columns": {"ts_code": "VARCHAR", "event_date": "DATE", "split_ratio": "DECIMAL(24,10)"},
         "key": ("ts_code", "event_date"),
@@ -70,6 +74,6 @@ def initialize(connection) -> None:
         columns = ", ".join(f'"{name}" {kind}' for name, kind in spec["columns"].items())
         key = ", ".join(f'"{name}"' for name in spec["key"])
         check = {"trade_calendar": ", CHECK (is_open IN (0, 1))",
+                 "fund_nav_local_adjustment": ", CHECK (anchor_date IS NOT NULL)",
                  "fund_split": ", CHECK (split_ratio IS NOT NULL AND split_ratio > 0)"}.get(table, "")
         connection.execute(f'CREATE TABLE IF NOT EXISTS "{table}" ({columns}, PRIMARY KEY ({key}){check})')
-                 "fund_nav_local_adjustment": ", CHECK (anchor_date IS NOT NULL)",

@@ -43,7 +43,7 @@ def write_batch(connection, frames: dict) -> dict:
         result = {table: upsert(connection, table, frame) for table, frame in frames.items()}
         connection.execute("COMMIT")
         return result
-    except Exception:
+    except BaseException:
         connection.execute("ROLLBACK")
         raise
 

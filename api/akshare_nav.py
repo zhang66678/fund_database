@@ -66,6 +66,21 @@ def split_records(frame):
     return records
 
 
+def fetch_split_ratios(code):
+    """取折算日及比例, 保留尚未披露比例的事件."""
+    import akshare
+
+    akshare.set_timeout((10, 30))
+    frame = akshare.fund_open_fund_info_em(symbol=code.removesuffix(".OF"), indicator="拆分详情")
+    if frame.empty:
+        return {}
+    dates = _dates(frame, "拆分折算日")
+    if dates.duplicated().any():
+        raise ValueError("AKShare 返回重复折算日")
+    ratios = {date: Decimal(ratio) for date, ratio in split_records(frame)}
+    return {day: ratios.get(day.isoformat()) for day in dates}
+
+
 def fetch_nav(client, code, *, before_request=None, required_date=None):
     """一次复核只请求同一份额的四个指标, 保留接口日期."""
     def query(indicator):
