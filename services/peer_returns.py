@@ -5,6 +5,8 @@ from math import ceil
 
 import pandas as pd
 
+from services.fund_metrics import performance_nav, RESET_CODE, RESET_DATES
+
 
 QUARTILES = ("优秀", "良好", "一般", "不佳")
 MAX_BOUNDARY_GAP = pd.Timedelta(days=14)
@@ -96,7 +98,7 @@ def get_peer_returns(repository, code: str, as_of: date) -> dict:
     四分位按 ceil(名次 / 样本数 * 4), 样本少于四只时不提供四分位.
     """
     category = repository.get_peer_category(code)
-    nav = repository.get_nav(code, end_date=as_of)
+    nav = performance_nav(repository.get_nav(code, end_date=as_of), code)
     if nav.empty:
         raise ValueError("没有可用于阶段涨幅计算的净值")
     nav = nav.sort_values("nav_date").set_index("nav_date")
@@ -113,6 +115,9 @@ def get_peer_returns(repository, code: str, as_of: date) -> dict:
                 cutoff = item[key]
                 boundaries[cutoff] = _anchor(nav.index, cutoff)
     dates = sorted({point.date() for point in boundaries.values() if point is not None})
+    # 同类样本也可能包含发生重置的基金, 一次批量取回两端以验证基准.
+    if dates and dates[0] <= RESET_DATES[0].date() and dates[-1] >= RESET_DATES[1].date():
+        dates = sorted(set(dates) | {day.date() for day in RESET_DATES})
     points = repository.get_peer_nav_points(code, dates) if not category.empty else pd.DataFrame()
     if points.empty:
         peers = pd.DataFrame()
@@ -122,6 +127,9 @@ def get_peer_returns(repository, code: str, as_of: date) -> dict:
         if points.duplicated(["ts_code", "nav_date"]).any():
             raise ValueError("同类净值存在重复日期")
         points["adj_nav"] = _valid(pd.to_numeric(points.adj_nav, errors="raise"))
+        reset = points.ts_code.eq(RESET_CODE)
+        if reset.any():
+            points.loc[reset, "adj_nav"] = performance_nav(points.loc[reset], RESET_CODE).adj_nav
         peers = points.pivot(index="ts_code", columns="nav_date", values="adj_nav")
     for key, periods in groups.items():
         results = []

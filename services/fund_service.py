@@ -8,7 +8,7 @@ from datetime import date
 import pandas as pd
 
 from database.repository import FundRepository, NAV_COLUMNS, uses_money_yield
-from services.fund_metrics import calculate_metrics
+from services.fund_metrics import calculate_metrics, performance_nav
 from services.peer_returns import get_peer_returns
 from services.index_prices import get_index_series
 
@@ -80,7 +80,8 @@ class FundService:
 
     def get_metrics(self, ts_code: str, start_date: date, end_date: date) -> dict:
         """指标始终采用复权净值, 不受页面勾选的曲线类型影响."""
-        nav = self.get_nav(ts_code, start_date, end_date, ["adj_nav"])
+        code = _normalize_code(ts_code)
+        nav = performance_nav(self.get_nav(code, start_date, end_date, ["adj_nav"]), code)
         return calculate_metrics(nav, self._repository.get_calendar())
 
     def get_peer_returns(self, ts_code: str, as_of: date | None = None) -> dict:
@@ -100,7 +101,7 @@ class FundService:
         与最大回撤指标的正值展示方向相反, 不引入区间之前的峰值.
         """
         code = _normalize_code(ts_code)
-        nav = self.get_nav(code, start_date, end_date, ["adj_nav"])
+        nav = performance_nav(self.get_nav(code, start_date, end_date, ["adj_nav"]), code)
         if nav.empty:
             return pd.DataFrame(columns=["nav_date", "cumulative_return", "drawdown"])
         prices = _aligned_prices({code: nav}, self._repository.get_calendar())[code]
@@ -129,7 +130,7 @@ class FundService:
         for code in codes:
             if self.uses_money_yield(code):
                 raise ValueError(f"{code}: 请在基金分析页查看货币基金收益")
-            nav = self.get_nav(code, start_date, end_date, ["adj_nav"])
+            nav = performance_nav(self.get_nav(code, start_date, end_date, ["adj_nav"]), code)
             if nav.empty:
                 raise ValueError(f"{code}: 所选区间没有净值数据")
             navs[code] = nav

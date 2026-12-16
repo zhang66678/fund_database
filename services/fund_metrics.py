@@ -6,6 +6,23 @@ import pandas as pd
 
 
 MAX_MISSING_RATE = 0.01
+RESET_CODE = "000104.OF"
+RESET_DATES = (pd.Timestamp("2026-03-20"), pd.Timestamp("2026-03-23"))
+
+
+def performance_nav(nav, code):
+    """000104 合同变更当日单位净值不变, 仅在计算跨期收益时接续复权基准."""
+    if code != RESET_CODE or nav.empty:
+        return nav
+    before, reset = RESET_DATES
+    dates = pd.to_datetime(nav.nav_date)
+    anchors = nav.set_index(dates).adj_nav.reindex(RESET_DATES)
+    if anchors.isna().any() or anchors.tolist() != [1.5270728, 1.1933]:
+        return nav
+    result = nav.copy()
+    result["adj_nav"] = result.adj_nav.astype(float)
+    result.loc[dates.ge(reset), "adj_nav"] *= anchors[before] / anchors[reset]
+    return result
 
 
 def calculate_metrics(

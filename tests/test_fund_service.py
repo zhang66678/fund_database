@@ -87,6 +87,25 @@ class ComparisonRepository:
         return {code: f"样本{index}" for index, code in enumerate(self.frames, 1)}
 
 
+def test_contract_reset_keeps_raw_nav_and_links_only_performance():
+    repo = ComparisonRepository()
+    dates = pd.to_datetime(["2026-03-20", "2026-03-23", "2026-03-24"])
+    raw = [1.5270728, 1.1933, 1.1933 * 0.99]
+    for code in ("000104.OF", "000001.OF"):
+        repo.frames[code] = pd.DataFrame({"nav_date": dates, "adj_nav": raw})
+    days = pd.date_range(dates[0], dates[-1])
+    repo.get_calendar = lambda: pd.DataFrame({"cal_date": days, "is_open": (days.dayofweek < 5).astype(int)})
+    service = FundService(repo)
+    series = service.get_performance_series("000104")
+    assert series.cumulative_return.tolist() == pytest.approx([0, 0, -0.01])
+    assert series.drawdown.tolist() == pytest.approx([0, 0, -0.01])
+    result = service.get_comparison(["000104", "000001"])
+    assert result["metrics"]["000104.OF"]["metrics"]["max_drawdown"] == pytest.approx(0.01)
+    assert result["cumulative_returns"]["000104.OF"].iloc[1] == pytest.approx(0)
+    assert result["cumulative_returns"]["000001.OF"].iloc[1] < -0.21
+    assert service.get_nav("000104", nav_types=["adj_nav"]).adj_nav.tolist() == raw
+
+
 def test_comparison_uses_common_dates_and_hand_calculated_returns():
     service = FundService(ComparisonRepository())
     result = service.get_comparison(

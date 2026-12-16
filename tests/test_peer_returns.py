@@ -15,6 +15,26 @@ from etl import fund_categories
 from services.fund_service import FundService
 
 
+def test_reset_is_linked_for_both_fund_and_peer_periods(tmp_path):
+    path = tmp_path / "reset_peer.duckdb"
+    with connect(path) as db:
+        initialize(db)
+        for code in ("000104.OF", "000001.OF"):
+            db.execute("INSERT INTO fund_basic(ts_code) VALUES (?)", [code])
+            db.execute("INSERT INTO fund_category(ts_code,source,snapshot_date,category) VALUES (?, ?, '2026-04-01', ?)",
+                       [code, PEER_CATEGORY_SOURCE, "债券型"])
+            values = [1.5270728, 1.5270728, 1.1933, 1.1933] if code == "000104.OF" else [1, 1, 1, 1.1]
+            for day, value in zip(["2025-12-31", "2026-03-20", "2026-03-23", "2026-04-01"], values):
+                db.execute("INSERT INTO fund_nav(ts_code,nav_date,ann_date,adj_nav) VALUES (?,?,?,?)",
+                           [code, day, day, value])
+    service = FundService(DuckDBFundRepository(path))
+    for code, expected in [("000104", 0), ("000001", 0.1)]:
+        stages = service.get_peer_returns(code, date(2026, 4, 1))["groups"]["stages"]
+        ytd = next(item for item in stages if item["label"] == "今年来")
+        assert ytd["fund_return"] == pytest.approx(expected)
+        assert ytd["peer_average"] == pytest.approx(0.05)
+
+
 def test_category_snapshots_are_idempotent_and_missing_funds_do_not_use_old_categories(tmp_path):
     path = tmp_path / "categories.duckdb"
     with connect(path) as db:
