@@ -45,6 +45,25 @@ def test_audit_excludes_only_changes_explained_by_verified_events(tmp_path):
     assert set(reviewed.ts_code) == set(local.ts_code) - {"000006.OF"}
 
 
+def test_confirmed_reset_requires_both_original_announcement_versions(tmp_path):
+    database = tmp_path / "reset.duckdb"
+    with connect(database) as db:
+        initialize(db)
+        db.execute("INSERT INTO fund_basic(ts_code) VALUES ('000104.OF')")
+        db.execute("""INSERT INTO fund_nav(ts_code,ann_date,nav_date,unit_nav,accum_nav,adj_nav) VALUES
+                   ('000104.OF','2026-03-21','2026-03-20',1.1933,1.4593,1.5270728),
+                   ('000104.OF','2026-03-24','2026-03-23',1.1933,1.1933,1.1933)""")
+    original, _ = audit_nav(database)
+    assert len(original) == 1
+    folder = tmp_path / "nav_audit/reviews"
+    folder.mkdir(parents=True)
+    original.assign(review_status="verified_nav_reset").to_csv(folder / "reset.csv", index=False)
+    assert audit_nav(database)[0].empty
+    with connect(database) as db:
+        db.execute("UPDATE fund_nav SET ann_date='2026-03-22' WHERE nav_date='2026-03-20'")
+    assert len(audit_nav(database)[0]) == 1
+
+
 def test_verified_rows_are_excluded_until_values_or_versions_change(tmp_path):
     database = tmp_path / "audit.duckdb"
     code = "000001.OF"

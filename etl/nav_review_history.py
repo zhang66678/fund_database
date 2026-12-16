@@ -55,7 +55,11 @@ def exclude_verified(frame, directory):
                 status = row["review_status"]
                 if status == "akshare_failed":
                     continue
-                if status != "consistent_with_akshare" or not matches_reference_return(row):
+                # 合同变更重置基准时, 原复权涨幅不代表收益. 仅复用人工核实的完整快照.
+                reset = (status == "verified_nav_reset" and row.get("prev_ann_date")
+                         and all(row.get(k) for k in (*DATES, *PRICES))
+                         and row["prev_unit_nav"] == row["unit_nav"] == row["adj_nav"])
+                if not reset and (status != "consistent_with_akshare" or not matches_reference_return(row)):
                     verified.pop(key, None)
                     continue
                 try:

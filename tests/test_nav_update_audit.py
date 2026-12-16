@@ -122,6 +122,29 @@ def test_daily_entry_checks_and_repairs_before_write(tmp_path, monkeypatch, case
         assert again['funds'][0]['counts']['fund_nav']['inserted'] == 0
 
 
+@pytest.mark.parametrize("adj, expected_days", [
+    (2.04, [DAYS[0], DAYS[2]]),
+    (5.1, [DAYS[0]]),
+])
+def test_unfilled_gap_does_not_block_later_nav_audit(tmp_path, monkeypatch, adj, expected_days):
+    path = _database(tmp_path)
+    calls = []
+
+    def fetch(code, day):
+        calls.append(day)
+        raise ValueError("AKShare 缺少当日单位净值")
+
+    monkeypatch.setattr(nav_update_audit, "fetch_reference", fetch)
+    result = update_funds(Source([(DAYS[2], 1.02, 1.02, adj)]), path, end=DAYS[2], datasets=["nav"], full_history=True)
+    audit = result["funds"][0]["nav_audit"]
+    assert result["status"] == "partial"
+    assert audit["missing_open_dates"] == [str(DAYS[1])]
+    assert audit.get("blocked_from") == (str(DAYS[2]) if adj == 5.1 else None)
+    assert calls == ([DAYS[1], DAYS[2]] if adj == 5.1 else [DAYS[1]])
+    with connect(path, read_only=True) as db:
+        assert [row[0] for row in db.execute("SELECT nav_date FROM fund_nav ORDER BY nav_date").fetchall()] == expected_days
+
+
 def test_known_dividend_and_weekend_need_no_akshare(tmp_path,monkeypatch):
     path = _database(tmp_path)
     with connect(path) as db:

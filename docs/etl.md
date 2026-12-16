@@ -343,7 +343,7 @@ $fundUpdateEnd = Get-Date -Format yyyy-MM-dd
 .\.venv\Scripts\python.exe -m scripts.update_database --file "logs/database/第一轮实际生成的待复核清单.csv" --datasets nav --workers 4 --akshare-workers 2 --end-date $fundUpdateEnd
 ```
 
-暂缓复核、接口失败、数值冲突或依据不足时, 从异常日起的净值暂不写入, 更新状态为 `partial` (CLI 退出码 1). 待复核 CSV 在第一轮结束时生成, 字段 `ts_code` 可直接传给 `--file`.
+无法补齐的缺失日留在 `missing_open_dates`, 后续净值与上一笔有效净值衔接, 审核通过后继续写入. 已返回的净值无效或衔接无法核实, 从该异常日起暂缓写入, 日期记在 `blocked_from`. 有未解决问题时状态为 `partial` (CLI 退出码 1). 待复核 CSV 在第一轮结束时生成, 字段 `ts_code` 可直接传给 `--file`.
 
 结果记录在原有更新摘要各基金的 `nav_audit` 中, 包含缺失日、补齐日、修正日及未解决原因. AKShare 没有提供公告日期, 新补净值日使用净值日期作为 `ann_date` 存储键, 可由 `filled_dates` 追溯. Tushare 已有记录沿用原公告日期.
 

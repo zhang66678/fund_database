@@ -241,6 +241,7 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
             elif stored_ratio is None:
                 splits[split_day] = ratio
     reference = None
+    gap_review_failed = False
     previous = None
     scale = Decimal(1)
     updates = {}
@@ -249,6 +250,8 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
         current = rows.get(day)
         if day < start:
             previous = current
+            continue
+        if current is None and (local_adjustment or (gap_review_failed and reference is None)):
             continue
         bad = current is None or not current["unit_nav"] or current["unit_nav"] <= 0 or not current["adj_nav"] or current["adj_nav"] <= 0
         adjusted = None
@@ -307,6 +310,10 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
                     scale = adjusted / current["adj_nav"]
                 current = candidate
             except Exception as exc:
+                if current is None:
+                    gap_review_failed = True
+                    summary.setdefault("first_unfilled_gap", {"nav_date": str(day), "reason": str(exc)[:250]})
+                    continue
                 summary["unresolved"].append({"nav_date": str(day), "reason": str(exc)[:250]})
                 unresolved_from = day
                 break
@@ -322,6 +329,7 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
         updates[day] = current
         previous = current
     if unresolved_from:
+        summary["blocked_from"] = str(unresolved_from)
         incoming = incoming.loc[incoming.nav_date.lt(unresolved_from)]
     # 已审核日期仅提交最终一条公告版本, 防止旧版本覆盖或绕开审核.
     incoming = incoming.loc[~incoming.nav_date.isin(updates)]
@@ -334,8 +342,10 @@ def audit_update(connection, prepared, *, end, source, calendar_context):
                       if day in updates and ratio is not None and splits[day] == ratio]
         if new_splits:
             frames["fund_split"] = pd.DataFrame(new_splits, columns=list(TABLES["fund_split"]["columns"]))
-    if summary["unresolved"] or summary.get("calendar_error"):
+    missing_count = len(summary["missing_open_dates"]) - len(summary["filled_dates"])
+    if missing_count or summary["unresolved"] or summary.get("calendar_error"):
         record["status"] = "partial"
-        logging.warning("净值审核未完成 %s: %s", code, summary["unresolved"] or summary.get("calendar_error"))
+        logging.warning("净值审核未完成 %s: %s", code, summary["unresolved"] or summary.get("calendar_error")
+                        or f"{missing_count} 个开市日缺口待核对")
     elif summary["filled_dates"] and record["status"] == "empty_nav":
         record["status"] = "ok"
